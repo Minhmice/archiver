@@ -1,10 +1,9 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import test from "node:test";
 import { app } from "./app.js";
 
-describe("GET /health", () => {
-  it("returns service status and version", async () => {
-    const response = await app.request("http://localhost/health");
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: "ok", version: "0.1.0" });
-  });
+test("GET /health returns service status and version", async () => {
+  const response = await app.request("http://localhost/health");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { status: "ok", version: "0.1.0" });
 });

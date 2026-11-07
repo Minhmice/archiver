@@ -7,8 +7,8 @@
     "dev": "npm run dev:web",
     "dev:web": "npm --workspace @archiver/web run dev",
     "dev:server": "npm --workspace @archiver/server run dev",
-    "build": "npm run build --workspaces",
-    "test": "npm run test --workspaces",
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
     "lint": "eslint"
   },
   "dependencies": {
