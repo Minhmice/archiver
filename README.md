@@ -1,186 +1,425 @@
-<div align="center">
+# Archiver
 
-# ⚡ DESIGNVAULT (ARCHIVER)
-### Kho Lưu Trữ Tài Nguyên Thiết Kế Tối Giản Dành Riêng Cho Figma Team
+> Không gian moodboard dùng chung cho team design: lưu reference từ web, sắp xếp theo campaign, tìm lại bằng metadata/màu sắc, review cùng team và copy ảnh sang Figma.
 
-[![Next.js](https://img.shields.io/badge/Next.js-15.4-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
-[![React](https://img.shields.io/badge/React-19.3-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
-[![Framer Motion](https://img.shields.io/badge/Framer_Motion-Smooth_Physics-black?style=for-the-badge&logo=framer&logoColor=%23FF5500)](https://www.framer.com/motion/)
+Archiver không phải công cụ quản lý Figma và không chỉnh sửa pixel ảnh. Figma là nơi nhận output cuối cùng; Archiver giữ ngữ cảnh, nguồn, cache, vị trí canvas và quyết định của team.
 
-<br />
+## Mục lục
 
-**DesignVault** là một web app quản lý và lưu trữ tài nguyên thiết kế (Design Assets) tinh gọn, hiệu năng cao. Lấy cảm hứng từ phong cách thẩm mỹ của *Linear, Raycast và Cosmos*, ứng dụng kết hợp giữa nền tối sâu thẳm (**Dark Studio `#09090B`**) và điểm nhấn **Cam Neon rực rỡ (`#FF5500`)** mang đậm DNA sáng tạo của designer.
+- [Tổng quan](#tổng-quan)
+- [Luồng làm việc](#luồng-làm-việc)
+- [Quyền truy cập](#quyền-truy-cập)
+- [Tính năng hiện tại](#tính-năng-hiện-tại)
+- [Kiến trúc](#kiến-trúc)
+- [Chạy local](#chạy-local)
+- [Biến môi trường](#biến-môi-trường)
+- [Extension](#browser-extension)
+- [Backup và restore](#backup-và-restore)
+- [Kiểm tra](#kiểm-tra)
+- [Cấu trúc thư mục](#cấu-trúc-thư-mục)
+- [Giới hạn hiện tại](#giới-hạn-hiện-tại)
+- [Lộ trình](#lộ-trình)
 
-[Tính Năng Nổi Bật](#-tính-năng-nổi-bật) • [Kiến Trúc Đa Hình](#-kiến-trúc-dữ-liệu-đa-hình) • [Cài Đặt & Chạy](#-cài-đặt--khởi-chạy) • [Phím Tắt](#-phím-tắt-hữu-ích) • [Lộ Trình](#-lộ-trình-phát-triển)
+## Tổng quan
 
-</div>
+Một campaign thường bắt đầu bằng việc designer doom-scroll Pinterest, Behance hoặc Dribbble. Archiver rút ngắn khoảng cách giữa lúc thấy một reference và lúc đưa nó vào Figma:
 
----
+1. Lưu ảnh bằng extension, paste clipboard, kéo thả file hoặc nhập URL.
+2. Chọn chế độ lưu:
+   - `normal`: giữ bản gốc khi có thể, đồng thời tạo variant để hiển thị.
+   - `optimize`: lưu bản reference đã nén để tiết kiệm dung lượng.
+3. Ảnh xuất hiện trên infinite canvas quanh vị trí phù hợp, không chồng lên reference cũ.
+4. Team có thể xem, thả tim, vote, lọc, di chuyển và review.
+5. Client có thể thêm reference nhưng không thể phá layout hoặc xóa dữ liệu.
+6. Designer chọn ảnh, copy bản PNG an toàn rồi paste sang Figma.
 
-## 🎨 Triết Lý Thiết Kế & Trải Nghiệm (Aesthetic & UX)
+## Luồng làm việc
 
-* **Phong cách Minimalist Studio**: Loại bỏ hoàn toàn sự rườm rà. Nền tối sâu `#09090B`, viền mờ 1px tinh tế `#222227`, để các tác phẩm thiết kế của bạn luôn là tâm điểm của sự chú ý.
-* **Điểm Nhấn Cam Neon (`#FF5500`)**: Tạo sự tập trung thị giác vào các nút hành động, trạng thái active và viền glowing khi chỉnh sửa.
-* **Chuyển động Spring Physics**: Tích hợp **Framer Motion** để mỗi tương tác (khi lọc ảnh, chuyển vị trí trên Grid, mở Lightbox) đều diễn ra mượt mà, tự nhiên và không gây giật lag.
+### Lưu từ web
 
----
+Browser extension dùng Manifest V3 và WXT. Extension:
 
-## ✨ Tính Năng Nổi Bật
+- Hiện nút Save trên ảnh ở Pinterest, Behance và Dribbble.
+- Hỗ trợ context menu.
+- Lưu source URL, metadata và blob ảnh khi browser cho phép.
+- Giữ hàng đợi trong IndexedDB khi server tạm thời offline.
+- Retry bằng `commandId` ổn định để không tạo bản sao khi request được gửi lại.
+- Giới hạn 25 MiB mỗi item và 100 MiB cho outbox.
+- Không bypass hotlink protection hoặc tự động giả mạo quyền truy cập website.
 
-### 1. ⚡ Dán Trực Tiếp Từ Figma & Kéo Thả Toàn Cửa Sổ
-* **Paste từ Clipboard (`Ctrl + V`)**: Copy bất kỳ frame nào trong Figma hoặc ảnh chụp màn hình, nhấn `Ctrl + V` ngay trên ứng dụng để lưu trữ trong vòng 1 giây.
-* **Global Dropzone**: Kéo ảnh từ máy tính thả vào bất kỳ đâu trên màn hình để tải lên.
-* **Smart Auto-Naming**: Tự động dọn dẹp tên file gốc (bỏ extension, chuyển `_`, `-` thành khoảng trắng, format Title Case chuẩn).
+### Lưu URL
 
-### 2. 📌 Tính Năng Ghim Ưu Tiên (Pinning)
-* Bấm ghim 1-chạm ngay trên card ảnh hoặc trong Lightbox.
-* Tài nguyên được ghim sẽ hiển thị huy hiệu Cam Neon `[📌]` và **tự động đẩy lên vị trí đầu tiên** của kho ảnh.
-* Nút lọc riêng **`[📌 Đã ghim]`** giúp xem nhanh những thiết kế quan trọng.
+URL được lưu thành source-only card trước. Server xử lý cache ở background:
 
-### 3. ✏️ Đổi Tên Tại Chỗ (Inline Quick Rename)
-* Bấm đúp vào tên file trên thẻ ảnh hoặc bấm icon cây bút để đổi tên trực tiếp với hiệu ứng viền Cam Neon phát sáng mượt mà.
-* Hỗ trợ đổi tên chuyên sâu trong bảng thông số Lightbox.
+- `source_only`: có link nhưng chưa có media.
+- `fetching`: đang tải/cache.
+- `media_ready`: đã có variant hiển thị.
+- `failed`: cache thất bại, vẫn giữ link và cho phép retry.
 
-### 4. 🏷️ Quản Lý Thẻ Phân Loại (Tags Management)
-* Thêm/xóa thẻ tag linh hoạt ngay trên thẻ ảnh hoặc thanh Inspector.
-* Tự động đồng bộ các tag mới vào thanh bộ lọc để tìm kiếm tức thời.
+URL cache chặn scheme không an toàn, redirect nguy hiểm, địa chỉ private/loopback/link-local, file quá lớn và ảnh vượt giới hạn pixel.
 
-### 5. 🔍 Bộ Lọc & Tìm Kiếm Đa Chiều (Search & Filter Engine)
-* **Instant Fuzzy Search**: Tìm theo tên và thẻ tag tức thì khi gõ.
-* **Command Palette (`⌘K` / `Ctrl + K`)**: Bật thanh tìm kiếm phong cách Raycast/Linear thao tác không cần chuột.
-* **Lọc theo Thời gian**: Presets chọn nhanh (*Hôm nay, 7 ngày qua, 30 ngày qua, Tháng này*).
-* **Lọc theo Tỷ lệ khung hình**: Dọc (*Mobile/Story*), Ngang (*Desktop/Web*), Vuông (*Social Post*).
-* **Lọc theo Định dạng**: PNG, SVG, JPG, WebP.
-* **Lọc theo Tone Màu Chủ Đạo (Dominant Colors)**: Bấm chọn ô màu để lọc ra tất cả các ấn phẩm có cùng gam màu tương ứng.
+### Canvas
 
-### 6. 🖼️ Masonry Grid & Fullscreen Lightbox
-* Bố cục Masonry tự cân đối chiều cao, không cắt xén ảnh.
-* Lightbox toàn màn hình hỗ trợ phím mũi tên `←` / `→` duyệt ảnh.
-* Inspector bên phải hiển thị đầy đủ: kích thước pixel, dung lượng, tỷ lệ, ngày tạo, link mở ngược lại file Figma gốc và **bảng màu Hex trích xuất tự động** (click 1 chạm để sao chép mã màu).
+Canvas dùng HTML thật thay vì bắt đầu bằng WebGL:
 
----
+- CSS transform cho camera.
+- Zoom theo vị trí con trỏ.
+- Pan bằng pointer/trackpad.
+- Multi-select và multi-drag.
+- `rbush` để culling theo viewport.
+- Placement center-out dạng spiral có kiểm tra va chạm.
+- Thumbnail/display/original theo mức zoom và thao tác.
+- Vị trí canonical nằm trong SQLite; chế độ sắp xếp dẫn xuất không ghi đè layout thủ công.
 
-## 🧱 Kiến Trúc Dữ Liệu Đa Hình (Polymorphic Schema)
+PixiJS/WebGL chỉ là phương án nâng cấp sau khi benchmark cho thấy virtualized DOM không đủ.
 
-Để hiện tại **lưu ảnh hoàn hảo** nhưng tương lai dễ dàng mở rộng lưu trữ **Color Palettes, Design Tokens (JSON), 3D Models (GLTF), Figma Embeds** mà không cần sửa đổi cấu trúc cốt lõi, ứng dụng sử dụng mô hình thực thể đa hình:
+### Copy sang Figma
 
-```typescript
-// types/asset.ts
-export interface BaseAsset {
-  id: string;
-  name: string;
-  type: "IMAGE" | "PALETTE" | "TOKEN" | "FIGMA_FRAME" | "MODEL_3D";
-  fileUrl: string;
-  fileSize: number;
-  orientation: "portrait" | "landscape" | "square";
-  dominantColors: string[]; // e.g. ["#FF5500", "#09090B"]
-  tags: string[];
-  isPinned?: boolean;
-  createdAt: string;
-  updatedAt: string;
-  figmaUrl?: string;
-  // Payload JSONB linh hoạt tùy theo từng loại tài nguyên
-  metadata: ImageAssetMetadata | PaletteAssetMetadata | TokenAssetMetadata | Record<string, unknown>;
-}
+Archiver tải variant phù hợp, kiểm tra Clipboard API và chuyển đổi sang PNG khi cần. Không giả định WebP/AVIF được ghi trực tiếp vào clipboard trên mọi browser/Figma surface.
+
+Luồng multi-image clipboard, drag-to-Figma và Figma plugin chưa phải contract hiện tại.
+
+## Quyền truy cập
+
+| Vai trò | Có thể làm | Không thể làm |
+|---|---|---|
+| Lead | Quản lý campaign, invite, share, sắp xếp, brief, heart, vote, duyệt xóa, restore, archive, checkpoint, purge | — |
+| Designer | Thêm, di chuyển, cập nhật metadata, brief, heart, vote, yêu cầu xóa | Duyệt xóa, quản lý quyền |
+| Task-giver | Sửa brief, thêm reference, heart, vote | Di chuyển, sửa tag, yêu cầu xóa, archive, share |
+| Client | Xem, thêm reference, heart, vote | Sửa layout/metadata, xóa, duyệt xóa |
+
+Quyền được kiểm tra ở server. UI chỉ là lớp hiển thị; client không thể gửi mutation layout/delete hợp lệ bằng cách gọi API trực tiếp.
+
+### Authentication
+
+- Team member dùng account và lead-issued invite.
+- Client dùng project-scoped share link, nhập display name, không cần account.
+- Session dùng cookie HttpOnly.
+- Share token được hash, có expiry và có thể revoke.
+- Bootstrap HTTP chỉ cho phép hostname localhost; deployment public dùng CLI local.
+
+## Tính năng hiện tại
+
+- Campaign/project switcher.
+- Auth, first-run lead bootstrap, invite và guest share.
+- Light UI theo `DESIGN.md`: chrome trắng, canvas xám nhạt, một màu xanh `#0052ff` cho hành động chính; animation có chủ đích (copy-to-Figma, drop-in, tab trượt, dialog/toast).
+- Infinite canvas, pan, zoom, culling, selection, center-out placement.
+- Upload file, paste ảnh, nhập URL.
+- `normal` / `optimize` ingest.
+- SQLite metadata và disk media CAS SHA-256.
+- Original, optimized, display và thumbnail variants.
+- Palette màu cơ bản từ ảnh để lọc.
+- Search theo tên/tag và color filter.
+- Inspector:
+  - source URL
+  - uploader
+  - ngày tạo
+  - dung lượng
+  - màu trích xuất
+  - heart/vote
+  - tag/name
+  - copy PNG
+- Client share và add-only behavior.
+- Deletion request, lead approval, trash, restore và purge.
+- Named checkpoints.
+- Activity feed.
+- Yjs/Hocuspocus read-only projection, presence và realtime status.
+- Browser extension với offline outbox.
+- SQLite/media backup và restore verification.
+- Reduced-motion fallback.
+
+## Kiến trúc
+
+```text
+Browser
+├── Vite + React SPA
+├── UI state + camera state
+├── Virtualized DOM canvas
+├── Yjs awareness / read-only projection
+└── WXT Manifest V3 extension
+
+Old laptop / self-host server
+├── Hono HTTP API :8787
+├── Hocuspocus WebSocket :8788
+├── SQLite WAL
+├── Drizzle schema + better-sqlite3
+├── Sharp image pipeline
+└── data/media/ SHA-256 content-addressed files
+
+External ingress
+└── Cloudflare Tunnel or equivalent authenticated HTTPS/WSS boundary
 ```
 
----
+### Source of truth
 
-## 🛠️ Công Nghệ Sử Dụng (Tech Stack)
+SQLite là nguồn chính cho:
 
-| Hạng mục | Công nghệ |
-| :--- | :--- |
-| **Framework** | **Next.js 15 (App Router, Turbopack)** |
-| **Ngôn ngữ** | **TypeScript 5** |
-| **Giao diện** | **React 19** + **Tailwind CSS v4** |
-| **Hiệu ứng chuyển động** | **Framer Motion** (Spring physics & layout animations) |
-| **Icon Set** | **Lucide Icons** |
-| **Lưu trữ dữ liệu** | Persistent Local Storage Adapter (sẵn sàng chuyển đổi sang Supabase / PostgreSQL) |
+- users, sessions và project membership;
+- campaign/project;
+- asset metadata và media references;
+- board placement, revision và deletion state;
+- reactions, commands, audit logs;
+- ingest jobs và checkpoints.
 
----
+Yjs chỉ phát projection realtime và awareness. Client không được ghi persistent Yjs state trực tiếp.
 
-## 🚀 Cài Đặt & Khởi Chạy
+### Media storage
 
-### Yêu cầu hệ thống
-* **Node.js**: v18.18+ (khuyên dùng Node.js 20 hoặc 24 LTS)
-* **npm**: v9+ hoặc pnpm / yarn
+SQLite không chứa image bytes. File nằm trên disk theo hash:
 
-### Các bước cài đặt
-
-1. **Clone repository về máy:**
-   ```bash
-   git clone https://github.com/phamducvinh106/archiver.git
-   cd archiver
-   ```
-
-2. **Cài đặt các gói phụ thuộc:**
-   ```bash
-   npm install
-   ```
-
-3. **Khởi chạy môi trường phát triển (Dev Server):**
-   ```bash
-   npm run dev
-   ```
-
-4. **Truy cập ứng dụng:**
-   Mở trình duyệt tại địa chỉ: **[http://localhost:3000](http://localhost:3000)**
-
----
-
-## ⌨️ Phím Tắt Hữu Ích (Keyboard Shortcuts)
-
-| Phím tắt | Thao tác |
-| :--- | :--- |
-| `⌘K` hoặc `Ctrl + K` | Mở Command Palette tìm kiếm siêu tốc |
-| `Ctrl + V` | Dán trực tiếp ảnh từ Figma hoặc clipboard |
-| `Double Click` trên tên | Đổi tên tài nguyên tại chỗ |
-| `←` / `→` | Chuyển qua lại giữa các ảnh trong Lightbox |
-| `Esc` | Đóng Lightbox, modal upload hoặc command palette |
-
----
-
-## 📁 Cấu Trúc Thư Mục
-
+```text
+data/media/
+└── ab/
+    └── cdef...hashed-content
 ```
+
+Exact duplicate dùng chung physical object. Campaign deletion chỉ xóa board placement; media chỉ được purge khi không còn live/trash/checkpoint/ingest reference.
+
+## Chạy local
+
+### Yêu cầu
+
+- Node.js 20+.
+- npm.
+- SQLite-compatible native dependencies cho môi trường Node hiện tại.
+
+### Cài dependency
+
+```sh
+npm install
+```
+
+### Chạy local
+
+```sh
+npm run dev
+```
+
+Lệnh này khởi động API tại `http://127.0.0.1:8787`, realtime tại `ws://127.0.0.1:8788` và web tại `http://localhost:5173`.
+
+Khi cần debug riêng từng service, dùng `npm run dev:server` và `npm run dev:web` ở hai terminal.
+
+Vite proxy `/api`, `/health` về API local và proxy WebSocket `/realtime` tới Hocuspocus.
+
+### Kiểm tra health
+
+```sh
+curl http://127.0.0.1:8787/health
+```
+
+### Bootstrap lead
+
+Khuyến nghị dùng CLI trên máy host:
+
+```sh
+ npx tsx ops/bootstrap.ts data/archiver.sqlite "Local Lead" lead@example.invalid 'use-a-local-password-at-least-8-chars'
+```
+
+HTTP bootstrap chỉ dành cho first-run local compatibility. Không port-forward hoặc expose endpoint này ra Internet.
+
+## Biến môi trường
+
+Ví dụ local:
+
+```sh
+PUBLIC_ORIGIN=http://localhost:5173
+REALTIME_ADDRESS=127.0.0.1
+REALTIME_PORT=8788
+REALTIME_PUBLIC_URL=ws://127.0.0.1:8788
+DATABASE_PATH=data/archiver.sqlite
+MEDIA_DIR=data/media
+PORT=8787
+```
+
+Deployment public:
+
+```sh
+PUBLIC_ORIGIN=https://vault.example.com
+REALTIME_PUBLIC_URL=wss://realtime.vault.example.com
+```
+
+Không commit password, session token, Cloudflare credentials, restic password hoặc file `.env`.
+
+## Browser extension
+
+### Build
+
+```sh
+npm run build --workspace @archiver/extension
+```
+
+Output WXT nằm trong `apps/extension/.output/`. Load thư mục Chrome MV3 tương ứng trong `chrome://extensions` khi kiểm tra thủ công.
+
+### Ghép extension
+
+1. Đăng nhập Archiver.
+2. Mở phần pairing token trong web app.
+3. Copy token vào extension popup.
+4. Nhập server URL và chọn campaign.
+5. Chọn `normal` hoặc `optimize`.
+6. Cấp host permission khi browser yêu cầu.
+
+Extension không lưu credential trong source và không xóa queue item trước khi server xác nhận thành công.
+
+## Backup và restore
+
+SQLite backup và media backup là hai nghĩa vụ riêng.
+
+### Tạo backup
+
+```sh
+npx tsx ops/backup.ts backup \
+  data/archiver.sqlite \
+  data/media \
+  backups/archiver-$(date +%Y%m%d-%H%M%S)
+```
+
+Backup gồm:
+
+- SQLite snapshot nhất quán.
+- Manifest media được database tham chiếu.
+- Byte size và SHA-256.
+- Kiểm tra path traversal, file thiếu, file không regular hoặc file bị thay đổi.
+
+### Restore
+
+```sh
+npx tsx ops/backup.ts restore \
+  backups/archiver-YYYYMMDD-HHMMSS \
+  /srv/archiver-restored/archiver.sqlite \
+  /srv/archiver-restored/media
+```
+
+Restore:
+
+- Chỉ ghi vào path mới.
+- Từ chối overwrite.
+- Chạy SQLite `integrity_check`.
+- Kiểm tra media manifest/reference.
+- Ghi restore manifest cạnh database.
+
+### Offsite encryption
+
+Dùng restic cho encrypted offsite backup. Không coi copy thường, zip thường hoặc base64 là encryption.
+
+```sh
+export RESTIC_REPOSITORY='s3:s3.amazonaws.com/example-archiver-backups'
+export RESTIC_PASSWORD_FILE="$HOME/.config/archiver/restic-password"
+chmod 600 "$RESTIC_PASSWORD_FILE"
+restic init
+restic backup backups/archiver-YYYYMMDD-HHMMSS --tag archiver
+restic check
+```
+
+Test restore về path mới trước khi tin cậy backup production.
+
+## Kiểm tra
+
+### Build toàn workspace
+
+```sh
+npm run build --workspaces --if-present
+```
+
+### Typecheck
+
+```sh
+npm run typecheck --workspaces --if-present
+```
+
+### Test mặc định
+
+```sh
+npm test
+```
+
+### Product smoke
+
+```sh
+npx tsx scripts/smoke.ts
+```
+
+Smoke kiểm tra:
+
+- Upload PNG thật bằng Sharp.
+- Reload/reopen database.
+- Duplicate command idempotency.
+- Client share/add.
+- Client bị từ chối move/update/delete.
+- Source-only URL và failed cache state.
+- Checkpoint.
+- Trash/restore.
+
+### Backup smoke
+
+```sh
+npx tsx ops/backup-smoke.ts
+```
+
+### Extension build
+
+```sh
+npm run build --workspace @archiver/extension
+```
+
+## Cấu trúc thư mục
+
+```text
 archiver/
-├── src/
-│   ├── app/
-│   │   ├── globals.css          # Design tokens, CSS theme Cam Neon, custom scrollbar
-│   │   ├── layout.tsx           # Root layout & font Geist
-│   │   └── page.tsx             # Trang chính (State management, paste handler, drag & drop)
-│   ├── components/
-│   │   ├── Header.tsx           # Minimalist Header & nút tải ảnh
-│   │   ├── FilterBar.tsx        # Thanh lọc: Thời gian, Đã ghim, Tỷ lệ, Format, Tone màu, Tags
-│   │   ├── AssetCard.tsx        # Card ảnh Masonry: Pin, Inline rename, Tag chips, Dominant colors
-│   │   ├── MasonryGrid.tsx      # Lưới Masonry đáp ứng (1-4 cột) với Framer Motion layout transition
-│   │   ├── AssetLightbox.tsx    # Chế độ xem chi tiết, đổi tên, quản lý tag & trích xuất bảng màu
-│   │   ├── UploadModal.tsx      # Modal kéo thả upload & chuẩn hóa tên file
-│   │   └── CommandPalette.tsx   # Thanh lệnh tìm kiếm nhanh (`Cmd + K`)
-│   ├── lib/
-│   │   ├── mock-data.ts         # Dữ liệu thiết kế mẫu chất lượng cao
-│   │   ├── storage.ts           # Adapter lưu trữ, thêm/xóa tag, đổi tên, ghim
-│   │   └── utils.ts             # Format bytes, ngày tháng tiếng Việt, làm sạch tên file
-│   └── types/
-│       └── asset.ts             # Định nghĩa cấu trúc dữ liệu đa hình (Polymorphic schema)
-├── plan.md                      # Lộ trình & kế hoạch triển khai chi tiết
+├── apps/
+│   ├── web/
+│   │   ├── src/
+│   │   │   ├── canvas/          # camera, placement, spatial index
+│   │   │   ├── api.ts           # typed API client
+│   │   │   ├── main.tsx         # app UI and canvas workflow
+│   │   │   ├── uploadOutbox.ts  # IndexedDB upload queue
+│   │   │   └── useRealtime.ts   # Hocuspocus awareness/projection
+│   │   └── vite.config.ts
+│   ├── server/
+│   │   └── src/
+│   │       ├── app.ts           # Hono routes and policy boundary
+│   │       ├── auth.ts          # sessions, invites, roles, shares
+│   │       ├── board.ts          # commands, placement, reactions, trash
+│   │       ├── ingest.ts         # URL/file validation, Sharp, media cache
+│   │       ├── realtime.ts       # Hocuspocus read-only projection
+│   │       ├── db/               # SQLite schema, migrations, connection
+│   │       └── media/            # content-addressed storage
+│   └── extension/
+│       ├── entrypoints/          # background, popup, content script
+│       ├── utils/
+│       └── wxt.config.ts
+├── packages/
+│   └── contracts/                # shared TypeScript primitives
+├── ops/
+│   ├── backup.ts
+│   ├── backup-smoke.ts
+│   └── bootstrap.ts
+├── scripts/
+│   └── smoke.ts
+├── docs/
+│   ├── research/                 # agent research archive
+│   ├── runbook/
+│   └── superpowers/
 └── README.md
 ```
 
----
+## Giới hạn hiện tại
 
-## 🗺️ Lộ Trình Phát Triển (Roadmap)
+- Clipboard path đã có safe PNG conversion nhưng compatibility matrix Figma Web/Desktop trên mọi browser/OS vẫn cần kiểm tra thủ công.
+- Extension đã build production; cài và kiểm tra thủ công trên Chrome là bước vận hành riêng.
+- Cloudflare Tunnel/systemd deployment cần cấu hình theo laptop thật.
+- AI style search, Figma plugin, image editing, comments/chat thay Discord, WARC/Wayback và multi-region scale chưa thuộc scope.
+- PixiJS/WebGL chưa được dùng mặc định; chỉ nâng cấp sau benchmark cho thấy DOM canvas không đủ.
 
-- [x] **Phase 1: Foundation & Minimalist Theme**: Thiết lập Next.js 15, theme Cam Neon, Framer Motion.
-- [x] **Phase 2: Polymorphic Modeling**: Xây dựng cấu trúc dữ liệu đa hình mở rộng.
-- [x] **Phase 3: Core MVP Gallery**: Kéo thả upload, `Ctrl+V` paste, inline rename, ghim ưu tiên, Masonry Grid & Lightbox.
-- [x] **Phase 4: Advanced Search & Filtering**: Tìm kiếm mờ, lọc ngày tháng, lọc tỷ lệ, lọc tone màu và tag.
-- [ ] **Phase 5: Figma Deep Integration**: Xây dựng Figma Plugin (1-click export sang Web App), lưu trữ Bảng màu (Color Palettes) và Design Tokens (JSON).
+## Lộ trình tiếp theo
 
----
+1. Chạy extension thủ công trên Chrome và kiểm tra offline/retry.
+2. Kiểm tra Clipboard API trên browser + Figma Web/Desktop thực tế.
+3. Deploy trên laptop với systemd và Cloudflare Tunnel.
+4. Chạy backup/restore định kỳ trên media volume thật.
+5. Benchmark canvas với số lượng asset thật trước khi quyết định PixiJS/WebGL.
+6. Chỉ sau đó mới cân nhắc comments, advanced presentation và Figma plugin.
 
-<div align="center">
-  Được phát triển với niềm đam mê dành cho cộng đồng Designer & Figma Teams.
-</div>
+## License
+
+Chưa khai báo license public. Không sử dụng hoặc phân phối asset reference bên thứ ba như thể chúng đã được cấp license sản xuất; giữ source URL và attribution khi có thể.

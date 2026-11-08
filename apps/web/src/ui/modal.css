@@ -1,0 +1,26 @@
+.modal{width:min(560px,calc(100vw - 32px));max-width:none;max-height:min(88dvh,820px);padding:0;overflow:visible;border:0;border-radius:var(--r-dialog);background:transparent;color:var(--ink);font-family:var(--font-sans)}
+.modal::backdrop{background:rgba(10,11,13,.42);opacity:1}
+.modal[open]{animation:modal-scrim-in 320ms var(--ease-out) both}
+@keyframes modal-backdrop-in{from{opacity:0}to{opacity:1}}
+@keyframes modal-backdrop-out{from{opacity:1}to{opacity:0}}
+.modal-card{position:relative;max-height:min(88dvh,820px);overflow:auto;padding:34px;border:1px solid var(--hairline-soft);border-radius:var(--r-dialog);background:var(--white);box-shadow:var(--shadow-lift)}
+.modal-card h2{margin:0 48px 24px 0;font-size:26px;font-weight:400;letter-spacing:-.035em;line-height:1.15}
+.modal .field{margin:0}
+.modal .field textarea{height:auto;min-height:140px;padding:12px 14px;resize:vertical;line-height:1.55}
+.copy-field input{min-width:0;flex:1;height:48px;padding:10px 14px;border:1px solid var(--hairline);border-radius:var(--r-input);background:var(--white);color:var(--ink);font:400 12px var(--font-sans)}
+.modal .field input:hover,.modal .field select:hover,.modal .field textarea:hover,.copy-field input:hover{border-color:var(--muted-soft)}
+.modal .field input:focus-visible,.modal .field select:focus-visible,.modal .field textarea:focus-visible,.copy-field input:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:6px}
+.modal-actions .btn{min-width:96px}
+.modal-copy{max-width:52ch;margin:0 0 18px;color:var(--body);font-size:14px;line-height:1.55}
+.copy-field{display:flex;align-items:center;gap:8px;margin:12px 0;min-width:0}
+.copy-field input{min-width:0;flex:1;font-size:12px}
+.copy-field .btn{flex:none}
+.modal-inline-action{display:flex;margin-top:12px}
+.modal hr{height:1px;margin:22px 0;border:0;background:var(--hairline-soft)}
+.fine-print{margin:10px 0;color:var(--muted);font-size:12px}
+.modal-error{margin:12px 0 0;color:var(--down);font-size:13px;line-height:1.5}
+.modal button:disabled{cursor:wait;opacity:.65}
+@keyframes modal-scrim-in{from{opacity:0}to{opacity:1}}
+@media(max-width:560px){.modal{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.modal-card{max-height:calc(100dvh - 24px);padding:26px 22px;border-radius:20px}.modal-card h2{font-size:23px;margin-bottom:20px}.modal-close{top:15px;right:15px}.modal-actions{flex-wrap:wrap}.modal-actions .btn{flex:1}.copy-field{align-items:stretch;flex-wrap:wrap}.copy-field input{flex-basis:100%}}
+@media(prefers-reduced-motion:reduce){.modal,.modal::backdrop,.modal-card{animation:none!important;transition:none!important}}

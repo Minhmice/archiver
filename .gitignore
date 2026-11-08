@@ -20,6 +20,16 @@
 
 # production
 /build
+**/dist/
+**/.output/
+**/.wxt/
+/.superpowers/
+**/data/
+.serena/
+**/.impeccable/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
 
 # misc
 .DS_Store

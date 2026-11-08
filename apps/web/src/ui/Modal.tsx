@@ -1,0 +1,174 @@
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type JSX, type ReactNode } from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { X } from "lucide-react";
+import { api, type Role } from "../api";
+import "./modal.css";
+
+const ModalCloseContext = createContext<() => void>(() => { });
+const errText = (error: unknown) => error instanceof Error ? error.message : "Something went wrong";
+
+export function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }): JSX.Element {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [closing, setClosing] = useState(false);
+  const reduceMotion = useReducedMotion();
+  const requestClose = () => setClosing(true);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => { if (dialog.open) dialog.close(); };
+  }, []);
+
+  const finishClose = () => {
+    if (!closing) return;
+    ref.current?.close();
+    onClose();
+  };
+
+  return (
+    <dialog
+      ref={ref}
+      className={closing ? "modal modal-closing" : "modal"}
+      aria-labelledby="dialog-title"
+      onCancel={event => { event.preventDefault(); requestClose(); }}
+      onClick={event => { if (event.target === event.currentTarget) requestClose(); }}
+    >
+      <motion.div
+        className="modal-card"
+        initial={{ opacity: 0, y: reduceMotion ? 0 : 8, scale: reduceMotion ? 1 : 0.96 }}
+        animate={closing ? { opacity: 0, y: reduceMotion ? 0 : 4, scale: reduceMotion ? 1 : 0.98 } : { opacity: 1, y: 0, scale: 1 }}
+        transition={closing ? { duration: reduceMotion ? 0.08 : 0.14, ease: [0.4, 0, 1, 1] } : { duration: reduceMotion ? 0.1 : 0.34, ease: [0.16, 1, 0.3, 1] }}
+        onAnimationComplete={finishClose}
+      >
+        <ModalCloseContext.Provider value={requestClose}>
+          <button className="icon-btn modal-close" type="button" aria-label="Close dialog" onClick={requestClose}><X size={18} strokeWidth={1.75} /></button>
+          <h2 id="dialog-title">{title}</h2>
+          {children}
+        </ModalCloseContext.Provider>
+      </motion.div>
+    </dialog>
+  );
+}
+
+export function CreateDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (name: string) => Promise<void> }): JSX.Element {
+  return <Modal title="New project" onClose={onClose}><CreateContent onCreate={onCreate} /></Modal>;
+}
+
+function CreateContent({ onCreate }: { onCreate: (name: string) => Promise<void> }): JSX.Element {
+  const closeModal = useContext(ModalCloseContext);
+  const [name, setName] = useState("");
+  return (
+    <form onSubmit={event => { event.preventDefault(); if (name.trim()) void onCreate(name.trim()); }}>
+      <label className="field">Project name<input autoFocus required value={name} onChange={event => setName(event.target.value)} placeholder="Summer campaign" /></label>
+      <div className="modal-actions"><button className="btn btn-secondary" type="button" onClick={closeModal}>Cancel</button><button className="btn btn-primary" type="submit">Create project</button></div>
+    </form>
+  );
+}
+
+export function ShareDialog({ projectId, onClose }: { projectId: string; onClose: () => void }): JSX.Element {
+  return <Modal title="Share project" onClose={onClose}><ShareContent projectId={projectId} /></Modal>;
+}
+
+function ShareContent({ projectId }: { projectId: string }): JSX.Element {
+  const [link, setLink] = useState("");
+  const [error, setError] = useState("");
+  const [revoked, setRevoked] = useState(false);
+  const [pairing, setPairing] = useState("");
+  const share = async () => {
+    try {
+      const result = await api.share(projectId);
+      setLink(`${window.location.origin}${window.location.pathname}#share=${result.token}`);
+    } catch (cause) { setError(errText(cause)); }
+  };
+  const revoke = async () => {
+    try { await api.revokeShares(projectId); setLink(""); setRevoked(true); }
+    catch (cause) { setError(errText(cause)); }
+  };
+  const createPairing = async () => {
+    try {
+      const response = await fetch("/api/extension/pairing-token", { method: "POST", headers: { "X-Vault-Request": "1" }, credentials: "include" });
+      if (!response.ok) throw new Error("Pairing token failed");
+      const result = await response.json() as { token: string };
+      setPairing(result.token);
+    } catch (cause) { setError(errText(cause)); }
+  };
+  return (
+    <>
+      <p className="modal-copy">Anyone with this link can view and add references as a guest.</p>
+      {link ? <div className="copy-field"><input readOnly aria-label="Guest link" value={link} /><button className="btn btn-secondary btn-sm" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy</button></div> : <button className="btn btn-primary" type="button" onClick={() => void share()}>Generate guest link</button>}
+      {link ? <button className="btn btn-danger btn-sm modal-inline-action" type="button" onClick={() => void revoke()}>Revoke guest links</button> : null}
+      {revoked ? <p className="fine-print">Guest links revoked.</p> : null}
+      <hr />
+      <button className="btn btn-secondary btn-sm" type="button" onClick={() => void createPairing()}>Create extension pairing token</button>
+      {pairing ? <div className="copy-field"><input readOnly aria-label="Extension pairing token" value={pairing} /><button className="btn btn-secondary btn-sm" type="button" onClick={() => void navigator.clipboard.writeText(pairing)}>Copy</button></div> : null}
+      {error ? <p className="modal-error" role="alert">{error}</p> : null}
+    </>
+  );
+}
+
+export function InviteDialog({ projectId, onClose }: { projectId: string; onClose: () => void }): JSX.Element {
+  return <Modal title="Invite teammate" onClose={onClose}><InviteContent projectId={projectId} /></Modal>;
+}
+
+function InviteContent({ projectId }: { projectId: string }): JSX.Element {
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<Role>("designer");
+  const [link, setLink] = useState("");
+  const send = async () => {
+    try {
+      const result = await api.invite(projectId, email, role);
+      setLink(`${window.location.origin}${window.location.pathname}#invite=${result.token}`);
+    } catch { setLink("Invite failed. Check address and permissions."); }
+  };
+  return (
+    <form onSubmit={event => { event.preventDefault(); void send(); }}>
+      <label className="field">Email<input type="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="teammate@example.com" /></label>
+      <label className="field">Role<select value={role} onChange={event => setRole(event.target.value as Role)}><option value="designer">Designer</option><option value="task-giver">Task giver</option></select></label>
+      <button className="btn btn-primary" type="submit">Create invite link</button>
+      {link ? <div className="copy-field"><input readOnly aria-label="Invite link" value={link} /><button className="btn btn-secondary btn-sm" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy</button></div> : null}
+    </form>
+  );
+}
+
+export function BriefDialog({ brief, onClose, onSave }: { brief: string; onClose: () => void; onSave: (brief: string) => void }): JSX.Element {
+  return <Modal title="Project brief" onClose={onClose}><BriefContent brief={brief} onSave={onSave} /></Modal>;
+}
+
+function BriefContent({ brief, onSave }: { brief: string; onSave: (brief: string) => void }): JSX.Element {
+  const closeModal = useContext(ModalCloseContext);
+  const [value, setValue] = useState(brief);
+  return (
+    <form onSubmit={(event: FormEvent) => { event.preventDefault(); onSave(value); }}>
+      <label className="field">Brief<textarea rows={6} value={value} onChange={event => setValue(event.target.value)} placeholder="What are we collecting?" /></label>
+      <div className="modal-actions"><button className="btn btn-secondary" type="button" onClick={closeModal}>Cancel</button><button className="btn btn-primary" type="submit">Save brief</button></div>
+    </form>
+  );
+}
+
+export function UrlDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (url: string) => Promise<void> }): JSX.Element {
+  return <Modal title="Add image URL" onClose={onClose}><UrlContent onAdd={onAdd} /></Modal>;
+}
+
+function UrlContent({ onAdd }: { onAdd: (url: string) => Promise<void> }): JSX.Element {
+  const closeModal = useContext(ModalCloseContext);
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const value = url.trim();
+    if (!value) { setError("Enter an image URL."); return; }
+    setBusy(true);
+    setError("");
+    try { await onAdd(value); closeModal(); }
+    catch (cause) { setError(errText(cause)); setBusy(false); }
+  };
+  return (
+    <form onSubmit={submit}>
+      <label className="field">Image URL<input autoFocus type="url" required value={url} onChange={event => setUrl(event.target.value)} placeholder="https://example.com/image.jpg" /></label>
+      {error ? <p className="modal-error" role="alert">{error}</p> : null}
+      <div className="modal-actions"><button className="btn btn-secondary" type="button" onClick={closeModal}>Cancel</button><button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Adding…" : "Add image"}</button></div>
+    </form>
+  );
+}

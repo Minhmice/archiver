@@ -4,7 +4,7 @@
   "private": true,
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
-    "dev": "npm run dev:web",
+    "dev": "tsx scripts/dev.ts",
     "dev:web": "npm --workspace @archiver/web run dev",
     "dev:server": "npm --workspace @archiver/server run dev",
     "build": "npm run build --workspaces --if-present",
