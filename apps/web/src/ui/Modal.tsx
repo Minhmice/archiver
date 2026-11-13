@@ -1,9 +1,38 @@
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type JSX, type ReactNode } from "react";
-import { motion, useReducedMotion } from "framer-motion";
-import { X } from "lucide-react";
+import { motion, useReducedMotion, AnimatePresence } from "framer-motion";
+import { X, Check, Copy } from "lucide-react";
 import { api, type Role } from "../api";
-import { springSnappy, ease } from "./motion";
+import { springSnappy, ease, iconCrossfadeVariants } from "./motion";
 import "./modal.css";
+
+function CopyInput({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <div className="copy-field">
+      <input readOnly aria-label={label} value={value} />
+      <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copy()}>
+        <AnimatePresence mode="wait" initial={false}>
+          {copied ? (
+            <motion.span key="check" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <Check size={14} strokeWidth={2} aria-hidden />
+              Copied
+            </motion.span>
+          ) : (
+            <motion.span key="copy" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <Copy size={14} strokeWidth={1.75} aria-hidden />
+              Copy
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </button>
+    </div>
+  );
+}
 
 const ModalCloseContext = createContext<() => void>(() => { });
 const errText = (error: unknown) => error instanceof Error ? error.message : "Something went wrong";
@@ -97,12 +126,12 @@ function ShareContent({ projectId }: { projectId: string }): JSX.Element {
   return (
     <>
       <p className="modal-copy">Anyone with this link can view and add references as a guest.</p>
-      {link ? <div className="copy-field"><input readOnly aria-label="Guest link" value={link} /><button className="btn btn-secondary btn-sm" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy</button></div> : <button className="btn btn-primary" type="button" onClick={() => void share()}>Generate guest link</button>}
+      {link ? <CopyInput label="Guest link" value={link} /> : <button className="btn btn-primary" type="button" onClick={() => void share()}>Generate guest link</button>}
       {link ? <button className="btn btn-danger btn-sm modal-inline-action" type="button" onClick={() => void revoke()}>Revoke guest links</button> : null}
       {revoked ? <p className="fine-print">Guest links revoked.</p> : null}
       <hr />
       <button className="btn btn-secondary btn-sm" type="button" onClick={() => void createPairing()}>Create extension pairing token</button>
-      {pairing ? <div className="copy-field"><input readOnly aria-label="Extension pairing token" value={pairing} /><button className="btn btn-secondary btn-sm" type="button" onClick={() => void navigator.clipboard.writeText(pairing)}>Copy</button></div> : null}
+      {pairing ? <CopyInput label="Extension pairing token" value={pairing} /> : null}
       {error ? <p className="modal-error" role="alert">{error}</p> : null}
     </>
   );
@@ -127,7 +156,7 @@ function InviteContent({ projectId }: { projectId: string }): JSX.Element {
       <label className="field">Email<input type="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="teammate@example.com" /></label>
       <label className="field">Role<select value={role} onChange={event => setRole(event.target.value as Role)}><option value="designer">Designer</option><option value="task-giver">Task giver</option></select></label>
       <button className="btn btn-primary" type="submit">Create invite link</button>
-      {link ? <div className="copy-field"><input readOnly aria-label="Invite link" value={link} /><button className="btn btn-secondary btn-sm" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy</button></div> : null}
+      {link ? <CopyInput label="Invite link" value={link} /> : null}
     </form>
   );
 }
