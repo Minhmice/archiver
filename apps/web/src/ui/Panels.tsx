@@ -1,15 +1,17 @@
 import { AnimatePresence, motion, type Variants } from "framer-motion";
-import { Inbox, Trash2 } from "lucide-react";
-import { useRef } from "react";
+import { Inbox, Trash2, Sparkles, Check, Play } from "lucide-react";
+import { useRef, useState } from "react";
 import type { BoardItem } from "../api";
 import { AssetPreview } from "./AssetCard";
-import { dur, ease, microSpring, springSnappy } from "./motion";
+import { dur, ease, microSpring, springSnappy, springBouncy, springGentle, iconCrossfadeVariants } from "./motion";
+import { projectMotionRegistry } from "./animations";
 import { cx } from "./util";
 
 export const panelTabs = [
   { id: "inspector", label: "Inspector" },
   { id: "activity", label: "Activity" },
   { id: "trash", label: "Trash" },
+  { id: "motion", label: "Motion" },
 ] as const;
 export type PanelTab = (typeof panelTabs)[number]["id"];
 
@@ -144,6 +146,105 @@ export function TrashPanel({ items, canLead, onRun }: { items: BoardItem[]; canL
           <p>Deleted references wait here for lead review.</p>
         </div>
       )}
+    </div>
+  );
+}
+export function MotionPanel() {
+  const [selectedPreset, setSelectedPreset] = useState<string>("Snappy");
+  const [activeTest, setActiveTest] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const presets = ["Snappy", "Bouncy", "Gentle"];
+  const profiles = Object.entries(projectMotionRegistry);
+
+  const triggerTest = (key: string) => {
+    setActiveTest(key);
+    setTimeout(() => setActiveTest(null), 1200);
+  };
+
+  const triggerCopy = (key: string) => {
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1500);
+  };
+
+  return (
+    <div className="motion-panel">
+      <div className="panel-heading">
+        <h2>Motion Library</h2>
+        <span className="badge num">{profiles.length} presets</span>
+      </div>
+
+      <div className="motion-presets-row">
+        <span className="field-label">Physics Spring</span>
+        <div className="palette" role="group">
+          {presets.map(name => (
+            <button
+              key={name}
+              type="button"
+              className={cx("btn btn-sm", selectedPreset === name ? "btn-secondary" : "btn-ghost")}
+              onClick={() => setSelectedPreset(name)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="motion-list">
+        {profiles.map(([key, item]) => {
+          const isTesting = activeTest === key;
+          const isCopied = copiedKey === key;
+          return (
+            <div className="motion-item" key={key}>
+              <div className="motion-header">
+                <strong>{key}</strong>
+                <span className="badge">{item.target}</span>
+              </div>
+              <p className="motion-desc">{item.uxEnhancement}</p>
+              <div className="motion-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => triggerTest(key)}
+                >
+                  <Play size={13} strokeWidth={2} />
+                  Test
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => triggerCopy(key)}
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    {isCopied ? (
+                      <motion.span key="check" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <Check size={13} strokeWidth={2} />
+                        Ready
+                      </motion.span>
+                    ) : (
+                      <motion.span key="sparkle" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                        <Sparkles size={13} strokeWidth={2} />
+                        Apply
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+                </button>
+              </div>
+              {isTesting ? (
+                <motion.div
+                  className="motion-preview-box"
+                  initial={{ scale: 0.9, opacity: 0.5 }}
+                  animate={{ scale: [0.9, 1.05, 1], opacity: 1 }}
+                  transition={selectedPreset === "Bouncy" ? springBouncy : selectedPreset === "Gentle" ? springGentle : springSnappy}
+                >
+                  <span className="motion-preview-dot" />
+                  <span>Interactive physics running...</span>
+                </motion.div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

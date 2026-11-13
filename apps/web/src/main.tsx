@@ -15,7 +15,7 @@ import { BriefDialog, CreateDialog, InviteDialog, ShareDialog, UrlDialog } from 
 import { ToastProvider, useToast } from "./ui/Toasts";
 import { AssetCard } from "./ui/AssetCard";
 import { Inspector } from "./ui/Inspector";
-import { Activity, SidePanel, TrashPanel, type PanelTab } from "./ui/Panels";
+import { Activity, SidePanel, TrashPanel, MotionPanel, type PanelTab } from "./ui/Panels";
 import { ProjectSwitcher } from "./ui/ProjectSwitcher";
 import { useCameraTween, springSnappy } from "./ui/motion";
 import { cx } from "./ui/util";
@@ -317,7 +317,8 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
           <SidePanel tab={tab} onTab={setTab} open={sheetOpen} trashCount={trashItems.length}>
             {tab === "inspector" ? <Inspector item={selectedItem ?? null} selected={selected} actor={actor} canEdit={canEdit && board.project.status === "active"} colorFilter={color} onColor={setColor} onRun={run} onCopy={async () => { if (selectedItem) await copyToFigma(selectedItem); }} />
               : tab === "activity" ? <Activity events={activity} />
-                : <TrashPanel items={trashItems} canLead={canLead} onRun={run} />}
+                : tab === "trash" ? <TrashPanel items={trashItems} canLead={canLead} onRun={run} />
+                  : <MotionPanel />}
           </SidePanel>
         </main>
       </>
