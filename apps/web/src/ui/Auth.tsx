@@ -1,6 +1,6 @@
 import { useState, type JSX } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { Heart } from "lucide-react";
+import { Heart, LoaderCircle } from "lucide-react";
 import "./auth.css";
 
 export type AuthMode = "login" | "bootstrap" | "invite" | "share";
@@ -18,6 +18,7 @@ export function AuthScreen({ mode, error, onSubmit, onMode }: AuthScreenProps): 
     password: "minh2908",
     name: "Tran Tue Minh",
   });
+  const [submitting, setSubmitting] = useState(false);
   const reduceMotion = useReducedMotion();
   const isEntry = mode === "invite" || mode === "share";
   const variants = {
@@ -67,7 +68,12 @@ export function AuthScreen({ mode, error, onSubmit, onMode }: AuthScreenProps): 
 
       <form
         className="auth-form"
-        onSubmit={event => { event.preventDefault(); void onSubmit(mode, values); }}
+        onSubmit={async event => {
+          event.preventDefault();
+          setSubmitting(true);
+          try { await onSubmit(mode, values); }
+          finally { setSubmitting(false); }
+        }}
         aria-labelledby="auth-form-title"
       >
         <div className="auth-form-content">
@@ -82,7 +88,10 @@ export function AuthScreen({ mode, error, onSubmit, onMode }: AuthScreenProps): 
             <label className="field">Password<input required type="password" minLength={8} autoComplete={mode === "login" ? "current-password" : "new-password"} value={values.password || ""} onChange={event => setValues({ ...values, password: event.target.value })} /></label>
           ) : null}
           {error ? <p className="auth-error" role="alert">{error}</p> : null}
-          <button className="btn btn-primary auth-submit" type="submit">{mode === "login" ? "Sign in" : mode === "bootstrap" ? "Create workspace" : mode === "invite" ? "Join team" : "Continue as guest"}</button>
+          <button className="btn btn-primary auth-submit" type="submit" disabled={submitting}>
+            {submitting ? <LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden style={{ marginRight: 6 }} /> : null}
+            {submitting ? "Signing in..." : mode === "login" ? "Sign in" : mode === "bootstrap" ? "Create workspace" : mode === "invite" ? "Join team" : "Continue as guest"}
+          </button>
           {!isEntry ? (
             <button className="btn btn-ghost auth-switch" type="button" onClick={() => onMode(mode === "login" ? "bootstrap" : "login")}>
               {mode === "login" ? "First time here? Create a workspace" : "Already have an account? Sign in"}
