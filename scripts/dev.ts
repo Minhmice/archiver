@@ -1,17 +1,31 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, execSync, type ChildProcess } from 'node:child_process';
 
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const isWin = process.platform === 'win32';
+function spawnNpm(args: string[], options: { stdio?: 'inherit' | 'ignore' | 'pipe'; env?: NodeJS.ProcessEnv }) {
+  if (isWin) return spawn(`npm.cmd ${args.join(' ')}`, { ...options, shell: true });
+  return spawn('npm', args, options);
+}
 const serverEnv = { ...process.env, PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN ?? 'http://localhost:5173' };
 const children: ChildProcess[] = [
-  spawn(npm, ['run', 'dev:server'], { stdio: 'inherit', env: serverEnv }),
-  spawn(npm, ['run', 'dev:web'], { stdio: 'inherit' }),
+  spawnNpm(['run', 'dev:server'], { stdio: 'inherit', env: serverEnv }),
+  spawnNpm(['run', 'dev:web'], { stdio: 'inherit' }),
 ];
 let stopping = false;
 
 function stop(signal: NodeJS.Signals = 'SIGTERM') {
   if (stopping) return;
   stopping = true;
-  for (const child of children) child.kill(signal);
+  for (const child of children) {
+    if (isWin && child.pid) {
+      try {
+        execSync(`taskkill /pid ${child.pid} /T /F`, { stdio: 'ignore' });
+      } catch {
+        child.kill(signal);
+      }
+    } else {
+      child.kill(signal);
+    }
+  }
 }
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => stop(signal));
