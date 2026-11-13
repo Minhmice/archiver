@@ -410,7 +410,9 @@ label.field {
   align-items: center;
   gap: 16px;
   padding: 0 20px;
-  background: var(--white);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -447,6 +449,10 @@ label.field {
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.02em;
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.brand:hover .brand-mark {
+  transform: scale(1.08) rotate(-4deg);
 }
 
 .brand .chevron {
@@ -564,6 +570,15 @@ label.field {
   font-size: 13px;
   font-weight: 600;
   box-shadow: 0 0 0 2px var(--white);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.avatar:hover {
+  transform: translateY(-2px) scale(1.1);
+  box-shadow: 0 4px 12px rgba(10, 11, 13, 0.15), 0 0 0 2px var(--white);
+  z-index: 5;
+}
+.avatar.peer {
+  box-shadow: 0 0 0 2px var(--white), 0 0 0 3px rgba(5, 177, 105, 0.35);
 }
 
 .avatars .avatar + .avatar {
@@ -587,7 +602,9 @@ label.field {
   align-items: center;
   gap: 8px;
   padding: 0 20px;
-  background: var(--white);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--hairline);
   overflow-x: auto;
   scrollbar-width: none;
@@ -894,8 +911,15 @@ label.field {
   gap: 4px;
   padding: 4px 4px 4px 16px;
   border-radius: var(--r-pill);
-  background: var(--white);
-  box-shadow: 0 0 0 1px var(--hairline);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px) saturate(180%);
+  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  box-shadow: 0 4px 16px -2px rgba(10, 11, 13, 0.08), 0 0 0 1px var(--hairline-soft);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.canvas-hud:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px -2px rgba(10, 11, 13, 0.12), 0 0 0 1px var(--hairline);
   color: var(--body);
   font-size: 12px;
 }
@@ -925,8 +949,10 @@ label.field {
   height: 36px;
   padding: 0 14px;
   border-radius: var(--r-pill);
-  background: var(--white);
-  box-shadow: 0 0 0 1px var(--hairline);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px) saturate(180%);
+  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  box-shadow: 0 4px 16px -2px rgba(10, 11, 13, 0.08), 0 0 0 1px var(--hairline-soft);
   color: var(--body);
   font-size: 12px;
   font-weight: 500;
@@ -1218,11 +1244,12 @@ label.field {
   align-items: center;
   gap: 12px;
   padding: 12px 20px;
-  transition: background-color 0.15s var(--ease-out);
+  transition: background-color 0.15s var(--ease-out), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .event:hover {
   background: var(--surface-soft);
+  transform: translateX(3px);
 }
 
 .event .avatar {
@@ -1273,6 +1300,11 @@ label.field {
   border-radius: 12px;
   background: var(--surface-strong);
   box-shadow: inset 0 0 0 1px var(--hairline);
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.trash-item:hover .trash-thumb {
+  transform: scale(1.06);
+  box-shadow: 0 6px 14px -2px rgba(10, 11, 13, 0.12);
 }
 
 .trash-thumb img {
