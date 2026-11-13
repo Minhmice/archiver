@@ -18,8 +18,8 @@ import { Activity, SidePanel, TrashPanel, type PanelTab } from "./ui/Panels";
 import { ProjectSwitcher } from "./ui/ProjectSwitcher";
 import { useCameraTween } from "./ui/motion";
 import { cx } from "./ui/util";
+import { Studio } from "./studio/Studio";
 import "./styles.css";
-
 type Screen = "loading" | "auth" | "app";
 const emptyCamera: Camera = { x: 0, y: 0, zoom: 1 };
 const errText = (error: unknown) => error instanceof Error ? error.message : "Something went wrong";
@@ -79,6 +79,7 @@ type DialogName = "create" | "share" | "invite" | "brief" | "url";
 function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { actor: Actor; projects: Project[]; board: Board | null; onBoard: (board: Board | null) => void; onProjects: (projects: Project[]) => void; onLoad: (id: string) => Promise<void> }) {
   const toast = useToast();
   const [camera, setCamera] = useState<Camera>(() => { try { return board ? JSON.parse(localStorage.getItem(`archiver-camera:${board.project.id}`) || "null") || emptyCamera : emptyCamera; } catch { return emptyCamera; } });
+  const [viewMode, setViewMode] = useState<"moodboard" | "studio">("moodboard");
   const [selected, setSelected] = useState<string[]>([]);
   const [mode, setMode] = useState<IngestMode>("normal");
   const [query, setQuery] = useState("");
@@ -197,6 +198,26 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
     <header className="topbar">
       <ProjectSwitcher projects={projects} active={board.project.id} onSelect={id => void onLoad(id).catch(fail)} onCreate={() => setDialog("create")} />
       <div className="project-title"><strong>{board.project.name}</strong><span className="badge">{board.project.status}</span></div>
+      <div className="view-mode-tabs" role="tablist" aria-label="View mode">
+        <button
+          role="tab"
+          aria-selected={viewMode === "moodboard"}
+          className={cx("btn btn-sm", viewMode === "moodboard" ? "btn-secondary active" : "btn-ghost")}
+          onClick={() => setViewMode("moodboard")}
+        >
+          Moodboard
+        </button>
+        {actor.role !== "client" ? (
+          <button
+            role="tab"
+            aria-selected={viewMode === "studio"}
+            className={cx("btn btn-sm", viewMode === "studio" ? "btn-secondary active" : "btn-ghost")}
+            onClick={() => setViewMode("studio")}
+          >
+            AI Studio
+          </button>
+        ) : null}
+      </div>
       <div className="top-actions">
         {board.project.status === "archived" && canLead ? <button className="btn btn-ghost btn-sm" onClick={() => void run("unarchive", {})}>Unarchive</button> : null}
         <button className="btn btn-ghost btn-sm" onClick={() => setDialog("share")} disabled={!canLead} aria-label="Share"><Share2 size={16} strokeWidth={1.75} aria-hidden /><span className="btn-label">Share</span></button>
@@ -208,38 +229,46 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
         <button className="icon-btn panel-toggle" aria-label="Toggle details panel" aria-expanded={sheetOpen} onClick={() => setSheetOpen(open => !open)}><PanelRight size={20} strokeWidth={1.75} aria-hidden /></button>
       </div>
     </header>
-    <div className="toolbar">
-      <div className="search-pill"><Search size={16} strokeWidth={1.75} aria-hidden /><input aria-label="Search assets" placeholder="Search assets or tags" value={query} onChange={e => setQuery(e.target.value)} /></div>
-      {colors.length || color ? <div className="select-pill"><select aria-label="Filter by color" value={color} onChange={e => setColor(e.target.value)}><option value="">All colors</option>{[...new Set([...colors, ...(color ? [color] : [])])].map(value => <option key={value} value={value}>{value}</option>)}</select></div> : null}
-      {color ? <button className="filter-chip" onClick={() => setColor("")} aria-label={`Clear color filter ${color}`}><span className="filter-swatch" style={{ background: color }} /><span className="num">{color}</span><X size={14} strokeWidth={1.75} aria-hidden /></button> : null}
-      <div className="select-pill"><select aria-label="Ingest mode" value={mode} onChange={e => setMode(e.target.value as IngestMode)}><option value="normal">Normal ingest</option><option value="optimize">Optimize on ingest</option></select></div>
-      <span className="toolbar-gap" />
-      <label className="btn btn-secondary btn-sm file-btn"><Upload size={16} strokeWidth={1.75} aria-hidden />Add files<input type="file" multiple accept="image/*,.pdf" onChange={e => { [...(e.target.files || [])].forEach(upload); e.target.value = ""; }} /></label>
-      <button className="btn btn-secondary btn-sm" onClick={() => setDialog("url")}><Link2 size={16} strokeWidth={1.75} aria-hidden />Add URL</button>
-      <button className="btn btn-secondary btn-sm" onClick={() => setDialog("brief")}><FileText size={16} strokeWidth={1.75} aria-hidden />Brief</button>
-    </div>
-    <main className="workspace">
-      <section className="canvas" ref={canvasRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onWheel={wheel} style={{ cursor: dragRef.current || panRef.current ? "grabbing" : "default", backgroundSize: `${dot}px ${dot}px`, backgroundPosition: `${-camera.x * camera.zoom}px ${-camera.y * camera.zoom}px` }}>
-        <div className="canvas-world" style={{ transform: `translate(${-camera.x * camera.zoom}px, ${-camera.y * camera.zoom}px) scale(${camera.zoom})` }}>
-          {visibleItems.map(item => {
-            const full = items.find(value => value.id === item.id);
-            return full ? <AssetCard key={full.id} item={full} selected={selected.includes(full.id)} enter={!enterIds?.has(full.id)} pressed={pressedId === full.id} sweep={sweep?.id === full.id ? sweep.n : 0} onPointerDown={event => { event.stopPropagation(); pointerDown(event, full); }} onDoubleClick={() => { setTab("inspector"); setSheetOpen(true); }} /> : null;
-          })}
+    {viewMode === "studio" && actor.role !== "client" ? (
+      <main className="workspace studio-workspace">
+        <Studio actor={actor} project={board.project} board={board} onBoard={onBoard} />
+      </main>
+    ) : (
+      <>
+        <div className="toolbar">
+          <div className="search-pill"><Search size={16} strokeWidth={1.75} aria-hidden /><input aria-label="Search assets" placeholder="Search assets or tags" value={query} onChange={e => setQuery(e.target.value)} /></div>
+          {colors.length || color ? <div className="select-pill"><select aria-label="Filter by color" value={color} onChange={e => setColor(e.target.value)}><option value="">All colors</option>{[...new Set([...colors, ...(color ? [color] : [])])].map(value => <option key={value} value={value}>{value}</option>)}</select></div> : null}
+          {color ? <button className="filter-chip" onClick={() => setColor("")} aria-label={`Clear color filter ${color}`}><span className="filter-swatch" style={{ background: color }} /><span className="num">{color}</span><X size={14} strokeWidth={1.75} aria-hidden /></button> : null}
+          <div className="select-pill"><select aria-label="Ingest mode" value={mode} onChange={e => setMode(e.target.value as IngestMode)}><option value="normal">Normal ingest</option><option value="optimize">Optimize on ingest</option></select></div>
+          <span className="toolbar-gap" />
+          <label className="btn btn-secondary btn-sm file-btn"><Upload size={16} strokeWidth={1.75} aria-hidden />Add files<input type="file" multiple accept="image/*,.pdf" onChange={e => { [...(e.target.files || [])].forEach(upload); e.target.value = ""; }} /></label>
+          <button className="btn btn-secondary btn-sm" onClick={() => setDialog("url")}><Link2 size={16} strokeWidth={1.75} aria-hidden />Add URL</button>
+          <button className="btn btn-secondary btn-sm" onClick={() => setDialog("brief")}><FileText size={16} strokeWidth={1.75} aria-hidden />Brief</button>
         </div>
-        <div className="canvas-hud">
-          <span className="hud-stat"><span className="num">{filtered.length}</span> assets · {realtime.status}</span>
-          <span className="num hud-zoom">{Math.round(camera.zoom * 100)}%</span>
-          <button className="btn btn-secondary btn-sm" onClick={() => flyTo(emptyCamera)}><Crosshair size={16} strokeWidth={1.75} aria-hidden />Reset view</button>
-        </div>
-        {busy ? <div className="canvas-saving" role="status"><LoaderCircle className="spin" size={16} strokeWidth={1.75} aria-hidden />Saving...</div> : null}
-      </section>
-      {sheetOpen ? <div className="sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden /> : null}
-      <SidePanel tab={tab} onTab={setTab} open={sheetOpen} trashCount={trashItems.length}>
-        {tab === "inspector" ? <Inspector item={selectedItem ?? null} selected={selected} actor={actor} canEdit={canEdit && board.project.status === "active"} colorFilter={color} onColor={setColor} onRun={run} onCopy={async () => { if (selectedItem) await copyToFigma(selectedItem); }} />
-          : tab === "activity" ? <Activity events={activity} />
-            : <TrashPanel items={trashItems} canLead={canLead} onRun={run} />}
-      </SidePanel>
-    </main>
+        <main className="workspace">
+          <section className="canvas" ref={canvasRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onWheel={wheel} style={{ cursor: dragRef.current || panRef.current ? "grabbing" : "default", backgroundSize: `${dot}px ${dot}px`, backgroundPosition: `${-camera.x * camera.zoom}px ${-camera.y * camera.zoom}px` }}>
+            <div className="canvas-world" style={{ transform: `translate(${-camera.x * camera.zoom}px, ${-camera.y * camera.zoom}px) scale(${camera.zoom})` }}>
+              {visibleItems.map(item => {
+                const full = items.find(value => value.id === item.id);
+                return full ? <AssetCard key={full.id} item={full} selected={selected.includes(full.id)} enter={!enterIds?.has(full.id)} pressed={pressedId === full.id} sweep={sweep?.id === full.id ? sweep.n : 0} onPointerDown={event => { event.stopPropagation(); pointerDown(event, full); }} onDoubleClick={() => { setTab("inspector"); setSheetOpen(true); }} /> : null;
+              })}
+            </div>
+            <div className="canvas-hud">
+              <span className="hud-stat"><span className="num">{filtered.length}</span> assets · {realtime.status}</span>
+              <span className="num hud-zoom">{Math.round(camera.zoom * 100)}%</span>
+              <button className="btn btn-secondary btn-sm" onClick={() => flyTo(emptyCamera)}><Crosshair size={16} strokeWidth={1.75} aria-hidden />Reset view</button>
+            </div>
+            {busy ? <div className="canvas-saving" role="status"><LoaderCircle className="spin" size={16} strokeWidth={1.75} aria-hidden />Saving...</div> : null}
+          </section>
+          {sheetOpen ? <div className="sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden /> : null}
+          <SidePanel tab={tab} onTab={setTab} open={sheetOpen} trashCount={trashItems.length}>
+            {tab === "inspector" ? <Inspector item={selectedItem ?? null} selected={selected} actor={actor} canEdit={canEdit && board.project.status === "active"} colorFilter={color} onColor={setColor} onRun={run} onCopy={async () => { if (selectedItem) await copyToFigma(selectedItem); }} />
+              : tab === "activity" ? <Activity events={activity} />
+                : <TrashPanel items={trashItems} canLead={canLead} onRun={run} />}
+          </SidePanel>
+        </main>
+      </>
+    )}
     {dialog === "create" ? <CreateDialog onClose={() => setDialog(null)} onCreate={createProject} /> : null}
     {dialog === "share" ? <ShareDialog projectId={board.project.id} onClose={() => setDialog(null)} /> : null}
     {dialog === "invite" ? <InviteDialog projectId={board.project.id} onClose={() => setDialog(null)} /> : null}

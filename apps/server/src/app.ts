@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
@@ -602,6 +602,21 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     requireAISuitability(project);
     const rows = sql.prepare('SELECT * FROM preview_outputs WHERE task_id = ? ORDER BY created_at ASC').all(taskRow.id) as DbPreviewRow[];
     return c.json({ previews: rows.map(formatPreviewRow) });
+  });
+  app.get('/api/projects/:id/previews/:previewId/media', c => {
+    const actor = requireActor(c.get('actor'));
+    const project = projectFor(sql, c.req.param('id'), actor);
+    requireAISuitability(project);
+    const preview = sql.prepare('SELECT path, mime_type FROM preview_outputs WHERE id = ? AND project_id = ?').get(c.req.param('previewId'), project.id) as { path: string; mime_type: string } | undefined;
+    if (!preview) throw new HttpError(404, 'Không tìm thấy preview.');
+    const fullPath = resolve(mediaRoot, preview.path);
+    if (!existsSync(fullPath)) throw new HttpError(404, 'File preview không tồn tại trên đĩa.');
+    const bytes = readFileSync(fullPath);
+    c.header('Content-Type', preview.mime_type || 'image/png');
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Cache-Control', 'private, no-store');
+    c.header('Content-Security-Policy', "default-src 'none'; sandbox");
+    return c.body(new Uint8Array(bytes));
   });
 
   app.post('/api/projects/:id/previews/:previewId/save', async c => {
