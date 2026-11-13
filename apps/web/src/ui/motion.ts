@@ -67,6 +67,37 @@ export const staggerListVariants = {
   },
  },
 };
+
+export const cardHoverLiftMotion = {
+ rest: { y: 0, scale: 1 },
+ hover: { y: -4, scale: 1.01, transition: { duration: 0.22, ease: ease.out } },
+ tap: { y: -1, scale: 0.995, transition: { duration: 0.08 } },
+};
+
+export const cardSelectionSpringMotion = springSnappy;
+export const modalDialogMotion = modalSpringVariants;
+export const drawerSheetMotion = sheetSlideVariants;
+
+export const toastNotificationMotion = {
+ initial: { opacity: 0, y: 20, scale: 0.96 },
+ animate: { opacity: 1, y: 0, scale: 1, transition: springSnappy },
+ exit: { opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.14 } },
+};
+
+export const iconCheckCrossfadeMotion = iconCrossfadeVariants;
+export const reactionBounceMotion = reactionPopVariants;
+
+export const menuDropdownMotion = {
+ closed: { opacity: 0, scale: 0.95, y: -4 },
+ open: { opacity: 1, scale: 1, y: 0, transition: { duration: 0.18, ease: ease.out, staggerChildren: 0.025, delayChildren: 0.02 } },
+ exit: { opacity: 0, scale: 0.97, y: -2, transition: { duration: 0.12, ease: ease.exit } },
+};
+
+export const tabIndicatorPillMotion = springSnappy;
+
+export const buttonMechanicalPressMotion = {
+ tap: { scale: 0.96, transition: { duration: 0.08 } },
+};
 export function useCameraTween(camera: Camera, setCamera: (camera: Camera) => void) {
  const reduced = useReducedMotion();
  const current = useRef(camera);
