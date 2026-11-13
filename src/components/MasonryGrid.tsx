@@ -60,7 +60,6 @@ export function MasonryGrid({
 
   return (
     <div className="w-full">
-      {/* CSS Column Masonry Layout */}
       <div className="columns-1 gap-4 sm:columns-2 md:columns-3 lg:columns-4">
         <AnimatePresence mode="popLayout">
           {assets.map((asset) => (

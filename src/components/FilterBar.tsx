@@ -60,9 +60,7 @@ export function FilterBar({
 
   return (
     <div className="flex flex-col gap-3 py-4">
-      {/* Primary Row: Date Presets & Quick Format Pills */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Date Presets */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
           <div className="flex items-center gap-1 text-xs text-[#71717a] mr-1">
             <Calendar className="h-3.5 w-3.5 text-[#ff5500]" />
@@ -99,7 +97,6 @@ export function FilterBar({
 
           <div className="h-4 w-px bg-[#27272a] mx-1" />
 
-          {/* Pinned filter button */}
           <button
             onClick={() =>
               onFilterChange({
@@ -118,9 +115,7 @@ export function FilterBar({
           </button>
         </div>
 
-        {/* Right tools: Sort & Advanced Filter Toggle */}
         <div className="flex items-center gap-2 ml-auto">
-          {/* Sort dropdown */}
           <div className="flex items-center gap-1.5 rounded-lg border border-[#27272a] bg-[#121215] px-2.5 py-1 text-xs text-[#a1a1aa]">
             <ArrowUpDown className="h-3 w-3 text-[#ff5500]" />
             <select
@@ -141,7 +136,6 @@ export function FilterBar({
             </select>
           </div>
 
-          {/* Toggle More Filters */}
           <button
             onClick={() => setShowAdvanced(!showAdvanced)}
             className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-all ${
@@ -157,7 +151,6 @@ export function FilterBar({
             )}
           </button>
 
-          {/* Reset Filters */}
           {hasActiveFilters && (
             <button
               onClick={resetFilters}
@@ -171,11 +164,9 @@ export function FilterBar({
         </div>
       </div>
 
-      {/* Advanced Expandable Row: Orientation, Format, Dominant Color, Tags */}
       {showAdvanced && (
         <div className="flex flex-col gap-3 rounded-xl border border-[#27272a] bg-[#121215]/60 p-3.5 backdrop-blur-md animate-in fade-in slide-in-from-top-2 duration-200">
           <div className="flex flex-wrap items-center gap-y-3 gap-x-6 text-xs">
-            {/* Format filter */}
             <div className="flex items-center gap-2">
               <span className="text-[#71717a] font-mono uppercase tracking-wider text-[11px]">Định dạng:</span>
               <div className="flex items-center gap-1">
@@ -200,7 +191,6 @@ export function FilterBar({
               </div>
             </div>
 
-            {/* Orientation filter */}
             <div className="flex items-center gap-2">
               <span className="text-[#71717a] font-mono uppercase tracking-wider text-[11px]">Tỷ lệ:</span>
               <div className="flex items-center gap-1">
@@ -230,7 +220,6 @@ export function FilterBar({
               </div>
             </div>
 
-            {/* Dominant Color Filter */}
             <div className="flex items-center gap-2">
               <span className="text-[#71717a] font-mono uppercase tracking-wider text-[11px]">Tone màu:</span>
               <div className="flex items-center gap-1.5">
@@ -267,7 +256,6 @@ export function FilterBar({
             </div>
           </div>
 
-          {/* Tags list */}
           {availableTags.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#222227]">
               <span className="text-[#71717a] text-[11px] font-mono">Tags:</span>
@@ -297,7 +285,6 @@ export function FilterBar({
         </div>
       )}
 
-      {/* Active Search / Filter status indicator */}
       {filters.searchQuery && (
         <div className="flex items-center gap-2 text-xs text-[#a1a1aa]">
           <span>

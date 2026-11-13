@@ -126,7 +126,6 @@ export function AssetCard({
           : "border-[#222227] hover:border-[#ff5500]/50"
       }`}
     >
-      {/* Permanent Pinned Badge if asset is pinned */}
       {asset.isPinned && (
         <div
           title="Đã ghim lên đầu"
@@ -136,12 +135,10 @@ export function AssetCard({
         </div>
       )}
 
-      {/* Image Preview Container */}
       <div
         onClick={() => onPreview(asset)}
         className="relative w-full overflow-hidden rounded-t-xl bg-[#09090b] cursor-zoom-in"
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={asset.fileUrl}
           alt={asset.name}
@@ -149,9 +146,7 @@ export function AssetCard({
           className="w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02]"
         />
 
-        {/* Hover Action Overlay */}
         <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-black/80 via-black/20 to-transparent p-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100 z-10">
-          {/* Top Bar inside Overlay: Badges, Pin & Actions */}
           <div className="flex items-center justify-between">
             <span
               className={`rounded px-2 py-0.5 font-mono text-[10px] uppercase font-bold tracking-wider text-white backdrop-blur-md border border-white/10 ${
@@ -162,7 +157,6 @@ export function AssetCard({
             </span>
 
             <div className="flex items-center gap-1.5">
-              {/* Pin Toggle Button */}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -178,7 +172,6 @@ export function AssetCard({
                 <Pin className={`h-3.5 w-3.5 ${asset.isPinned ? "fill-white" : ""}`} />
               </button>
 
-              {/* Figma Link */}
               {asset.figmaUrl && (
                 <a
                   href={asset.figmaUrl}
@@ -192,7 +185,6 @@ export function AssetCard({
                 </a>
               )}
 
-              {/* Copy Link */}
               <button
                 onClick={handleCopyLink}
                 title="Sao chép liên kết"
@@ -201,7 +193,6 @@ export function AssetCard({
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
               </button>
 
-              {/* Lightbox Trigger */}
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -215,7 +206,6 @@ export function AssetCard({
             </div>
           </div>
 
-          {/* Bottom Bar inside Overlay */}
           <div className="flex items-center justify-between text-[11px] text-[#e4e4e7]">
             {meta.width && meta.height ? (
               <span className="font-mono text-[10px] text-[#a1a1aa] bg-black/60 px-1.5 py-0.5 rounded backdrop-blur-md">
@@ -239,9 +229,7 @@ export function AssetCard({
         </div>
       </div>
 
-      {/* Card Info Section */}
       <div className="p-3">
-        {/* Name with Inline Rename support */}
         <div className="mb-2">
           {isEditing ? (
             <input
@@ -275,9 +263,7 @@ export function AssetCard({
           )}
         </div>
 
-        {/* Tags & Dominant Colors Row */}
         <div className="flex items-center justify-between pt-1 border-t border-[#1c1c22]">
-          {/* Dominant color swatches */}
           <div className="flex items-center gap-1">
             {asset.dominantColors?.slice(0, 3).map((hex, idx) => (
               <button
@@ -293,7 +279,6 @@ export function AssetCard({
             ))}
           </div>
 
-          {/* Date & Size */}
           <div className="flex items-center gap-2 font-mono text-[10px] text-[#71717a]">
             <span>{formatDate(asset.createdAt)}</span>
             <span>•</span>
@@ -301,7 +286,6 @@ export function AssetCard({
           </div>
         </div>
 
-        {/* Editable Tags Row */}
         <div className="mt-2.5 flex flex-wrap items-center gap-1">
           {asset.tags?.map((tag) => (
             <span
@@ -324,7 +308,6 @@ export function AssetCard({
             </span>
           ))}
 
-          {/* Add Tag Inline Form */}
           {isAddingTag ? (
             <input
               ref={tagInputRef}

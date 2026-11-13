@@ -67,7 +67,6 @@ export function CommandPalette({
         exit={{ opacity: 0, scale: 0.96, y: -10 }}
         className="w-full max-w-xl overflow-hidden rounded-2xl border border-[#27272a] bg-[#121215] shadow-2xl"
       >
-        {/* Search input field */}
         <div className="flex items-center px-4 border-b border-[#222227]">
           <Search className="h-4.5 w-4.5 text-[#ff5500]" />
           <input
@@ -91,9 +90,7 @@ export function CommandPalette({
           </span>
         </div>
 
-        {/* Results Area */}
         <div className="max-h-80 overflow-y-auto p-2">
-          {/* Quick Actions */}
           {!query && (
             <div className="mb-2">
               <span className="px-3 text-[10px] font-mono uppercase tracking-wider text-[#71717a]">
@@ -145,7 +142,6 @@ export function CommandPalette({
             </div>
           )}
 
-          {/* Asset matches */}
           <div>
             <span className="px-3 text-[10px] font-mono uppercase tracking-wider text-[#71717a]">
               {query ? `Kết quả tìm kiếm (${filteredAssets.length})` : "Gần đây"}
@@ -167,7 +163,6 @@ export function CommandPalette({
                     className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs text-white hover:bg-[#18181d] transition-colors group"
                   >
                     <div className="flex items-center gap-3">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={asset.fileUrl}
                         alt=""

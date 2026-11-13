@@ -70,7 +70,6 @@ export function AssetLightbox({
     if (!asset) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't intercept arrow keys if user is typing in input
       if (
         document.activeElement?.tagName === "INPUT" ||
         document.activeElement?.tagName === "TEXTAREA"
@@ -149,7 +148,6 @@ export function AssetLightbox({
   return (
     <AnimatePresence>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-xl">
-        {/* Top Control Bar */}
         <div className="absolute top-0 inset-x-0 z-10 flex h-16 items-center justify-between px-6 border-b border-white/10 bg-black/40">
           <div className="flex items-center gap-3">
             <span className="font-mono text-xs text-[#a1a1aa]">
@@ -168,7 +166,6 @@ export function AssetLightbox({
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Pin Toggle */}
             <button
               onClick={() => onTogglePin?.(asset.id)}
               className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
@@ -181,7 +178,6 @@ export function AssetLightbox({
               <span>{asset.isPinned ? "Đã ghim" : "Ghim lên đầu"}</span>
             </button>
 
-            {/* Copy Link */}
             <button
               onClick={handleCopyLink}
               className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white hover:bg-[#ff5500] hover:border-[#ff5500] transition-colors"
@@ -190,7 +186,6 @@ export function AssetLightbox({
               <span>{copiedLink ? "Đã chép link" : "Sao chép link"}</span>
             </button>
 
-            {/* Figma Link */}
             {asset.figmaUrl && (
               <a
                 href={asset.figmaUrl}
@@ -212,7 +207,6 @@ export function AssetLightbox({
           </div>
         </div>
 
-        {/* Prev / Next buttons */}
         <button
           onClick={handlePrev}
           title="Ảnh trước (Phím mũi tên trái)"
@@ -229,9 +223,7 @@ export function AssetLightbox({
           <ChevronRight className="h-5 w-5" />
         </button>
 
-        {/* Main Content Area: Image + Details Panel */}
         <div className="flex h-full w-full pt-16">
-          {/* Main Stage (Image Preview) */}
           <div className="flex flex-1 items-center justify-center p-6 overflow-hidden">
             <motion.div
               key={asset.id}
@@ -240,7 +232,6 @@ export function AssetLightbox({
               transition={{ type: "spring", stiffness: 300, damping: 25 }}
               className="relative max-h-full max-w-full flex items-center justify-center"
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={asset.fileUrl}
                 alt={asset.name}
@@ -249,10 +240,8 @@ export function AssetLightbox({
             </motion.div>
           </div>
 
-          {/* Right Inspector Sidebar */}
           <div className="hidden md:flex w-84 flex-col border-l border-white/10 bg-[#09090b]/95 p-6 overflow-y-auto">
             <div className="flex flex-col gap-6">
-              {/* Asset Identity & Rename */}
               <div className="rounded-xl border border-white/5 bg-[#121215] p-3.5">
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[10px] uppercase font-mono tracking-wider text-[#71717a]">
@@ -308,7 +297,6 @@ export function AssetLightbox({
                 )}
               </div>
 
-              {/* Tags Management */}
               <div className="rounded-xl border border-white/5 bg-[#121215] p-3.5">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-1.5 text-xs text-[#a1a1aa] font-mono">
@@ -320,7 +308,6 @@ export function AssetLightbox({
                   </span>
                 </div>
 
-                {/* Tags List */}
                 <div className="flex flex-wrap gap-1.5 mb-3">
                   {asset.tags?.map((tag) => (
                     <span
@@ -346,7 +333,6 @@ export function AssetLightbox({
                   )}
                 </div>
 
-                {/* Add Tag Input */}
                 <form onSubmit={handleAddTagSubmit} className="flex items-center gap-1.5">
                   <input
                     type="text"
@@ -365,7 +351,6 @@ export function AssetLightbox({
                 </form>
               </div>
 
-              {/* Dominant Color Palette */}
               <div>
                 <div className="flex items-center gap-1.5 text-xs text-[#a1a1aa] mb-2 font-mono">
                   <Palette className="h-3.5 w-3.5 text-[#ff5500]" />
@@ -390,7 +375,6 @@ export function AssetLightbox({
                 </div>
               </div>
 
-              {/* Technical Specifications */}
               <div className="space-y-3 border-t border-white/10 pt-4">
                 <span className="text-[10px] uppercase font-mono tracking-wider text-[#71717a]">
                   Thông số kỹ thuật
@@ -427,7 +411,6 @@ export function AssetLightbox({
                 </div>
               </div>
 
-              {/* Timestamps */}
               <div className="space-y-2 border-t border-white/10 pt-4 text-xs">
                 <div className="flex items-center justify-between text-[#a1a1aa]">
                   <span className="text-[11px] text-[#71717a]">Tải lên ngày:</span>

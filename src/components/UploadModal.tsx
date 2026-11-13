@@ -20,7 +20,6 @@ export function UploadModal({ isOpen, onClose, onUploadFile }: UploadModalProps)
   const [isUploading, setIsUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Clean up preview url
   useEffect(() => {
     return () => {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -86,7 +85,6 @@ export function UploadModal({ isOpen, onClose, onUploadFile }: UploadModalProps)
         exit={{ opacity: 0, scale: 0.95, y: 15 }}
         className="w-full max-w-lg rounded-2xl border border-[#27272a] bg-[#121215] p-6 shadow-2xl relative"
       >
-        {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-[#222227]">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#ff5500]/10 text-[#ff5500]">
@@ -107,10 +105,8 @@ export function UploadModal({ isOpen, onClose, onUploadFile }: UploadModalProps)
           </button>
         </div>
 
-        {/* Content Area */}
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           {!selectedFile ? (
-            /* Dropzone */
             <div
               onDrop={handleDrop}
               onDragOver={handleDragOver}
@@ -142,10 +138,8 @@ export function UploadModal({ isOpen, onClose, onUploadFile }: UploadModalProps)
               </p>
             </div>
           ) : (
-            /* File Preview & Smart Name Input */
             <div className="space-y-4">
               <div className="relative h-44 w-full overflow-hidden rounded-xl border border-[#27272a] bg-[#09090b] flex items-center justify-center">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={previewUrl!}
                   alt="Preview"
@@ -185,7 +179,6 @@ export function UploadModal({ isOpen, onClose, onUploadFile }: UploadModalProps)
             </div>
           )}
 
-          {/* Action buttons */}
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"

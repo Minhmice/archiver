@@ -35,16 +35,13 @@ export default function Home() {
     sortBy: "newest",
   });
 
-  // Load stored assets on mount
   useEffect(() => {
     setAssets(getStoredAssets());
     setMounted(true);
   }, []);
 
-  // Global paste handler (Ctrl + V) from Figma or clipboard
   useEffect(() => {
     const handlePaste = async (e: ClipboardEvent) => {
-      // Don't intercept if user is typing in an input
       if (
         document.activeElement?.tagName === "INPUT" ||
         document.activeElement?.tagName === "TEXTAREA"
@@ -66,7 +63,6 @@ export default function Home() {
     return () => window.removeEventListener("paste", handlePaste);
   }, []);
 
-  // Global window drag & drop
   useEffect(() => {
     let dragCounter = 0;
 
@@ -112,18 +108,15 @@ export default function Home() {
     };
   }, []);
 
-  // Collect all unique tags for filter suggestions
   const availableTags = useMemo(() => {
     const tagSet = new Set<string>();
     assets.forEach((a) => a.tags?.forEach((t) => tagSet.add(t)));
     return Array.from(tagSet);
   }, [assets]);
 
-  // Filter and sort computation
   const filteredAssets = useMemo(() => {
     return assets
       .filter((asset) => {
-        // Search query filter (name, tags)
         if (filters.searchQuery) {
           const q = filters.searchQuery.toLowerCase();
           const matchesName = asset.name.toLowerCase().includes(q);
@@ -131,7 +124,6 @@ export default function Home() {
           if (!matchesName && !matchesTag) return false;
         }
 
-        // Date range filter
         if (filters.dateRange !== "all") {
           const assetDate = new Date(asset.createdAt).getTime();
           const now = Date.now();
@@ -152,28 +144,23 @@ export default function Home() {
           }
         }
 
-        // Orientation filter
         if (filters.orientation !== "all" && asset.orientation !== filters.orientation) {
           return false;
         }
 
-        // Format filter
         if (filters.format !== "all") {
           const format = (asset.metadata as { format?: string }).format?.toLowerCase();
           if (format !== filters.format) return false;
         }
 
-        // Dominant Color filter
         if (filters.selectedColor) {
           if (!asset.dominantColors?.includes(filters.selectedColor)) return false;
         }
 
-        // Pinned only filter
         if (filters.pinnedOnly && !asset.isPinned) {
           return false;
         }
 
-        // Tag filter
         if (filters.selectedTag) {
           if (!asset.tags?.includes(filters.selectedTag)) return false;
         }
@@ -181,7 +168,6 @@ export default function Home() {
         return true;
       })
       .sort((a, b) => {
-        // Pinned assets float to the top
         if (a.isPinned && !b.isPinned) return -1;
         if (!a.isPinned && b.isPinned) return 1;
 
@@ -201,7 +187,6 @@ export default function Home() {
       });
   }, [assets, filters]);
 
-  // Handlers
   const handleRename = useCallback((id: string, newName: string) => {
     const updated = renameAsset(id, newName);
     setAssets(updated);
@@ -279,7 +264,6 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[#09090b] text-[#f4f4f5] selection:bg-[#ff5500] selection:text-white">
-      {/* Full-window Drag Overlay */}
       {windowDragActive && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md border-4 border-dashed border-[#ff5500] pointer-events-none animate-in fade-in duration-150">
           <div className="flex flex-col items-center text-center p-8">
@@ -294,7 +278,6 @@ export default function Home() {
         </div>
       )}
 
-      {/* Header */}
       <Header
         totalAssets={assets.length}
         filteredCount={filteredAssets.length}
@@ -302,16 +285,13 @@ export default function Home() {
         onOpenCommand={() => setIsCommandOpen(true)}
       />
 
-      {/* Main Container */}
       <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6">
-        {/* Filter & Search Bar */}
         <FilterBar
           filters={filters}
           onFilterChange={setFilters}
           availableTags={availableTags}
         />
 
-        {/* Masonry Grid Gallery */}
         <div className="mt-4">
           <MasonryGrid
             assets={filteredAssets}
@@ -328,7 +308,6 @@ export default function Home() {
         </div>
       </main>
 
-      {/* Lightbox Modal */}
       <AssetLightbox
         asset={selectedAsset}
         allAssets={filteredAssets}
@@ -340,14 +319,12 @@ export default function Home() {
         onRemoveTag={handleRemoveTag}
       />
 
-      {/* Upload Modal */}
       <UploadModal
         isOpen={isUploadOpen}
         onClose={() => setIsUploadOpen(false)}
         onUploadFile={handleUploadFile}
       />
 
-      {/* Command Palette (Cmd + K) */}
       <CommandPalette
         isOpen={isCommandOpen}
         onClose={() => setIsCommandOpen(false)}
