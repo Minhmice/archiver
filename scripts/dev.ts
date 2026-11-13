@@ -1,11 +1,18 @@
 import { spawn, execSync, type ChildProcess } from 'node:child_process';
+import { resolve } from 'node:path';
 
 const isWin = process.platform === 'win32';
 function spawnNpm(args: string[], options: { stdio?: 'inherit' | 'ignore' | 'pipe'; env?: NodeJS.ProcessEnv }) {
   if (isWin) return spawn(`npm.cmd ${args.join(' ')}`, { ...options, shell: true });
   return spawn('npm', args, options);
 }
-const serverEnv = { ...process.env, PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN ?? 'http://localhost:5173' };
+const rootDir = process.cwd();
+const serverEnv = {
+  ...process.env,
+  PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN ?? 'http://localhost:5173',
+  DATABASE_PATH: process.env.DATABASE_PATH ?? resolve(rootDir, 'data/archiver.sqlite'),
+  MEDIA_DIR: process.env.MEDIA_DIR ?? resolve(rootDir, 'data/media'),
+};
 const children: ChildProcess[] = [
   spawnNpm(['run', 'dev:server'], { stdio: 'inherit', env: serverEnv }),
   spawnNpm(['run', 'dev:web'], { stdio: 'inherit' }),

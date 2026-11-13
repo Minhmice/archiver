@@ -13,7 +13,11 @@ type AuthScreenProps = {
 };
 
 export function AuthScreen({ mode, error, onSubmit, onMode }: AuthScreenProps): JSX.Element {
-  const [values, setValues] = useState<Record<string, string>>({});
+  const [values, setValues] = useState<Record<string, string>>({
+    email: "trantueminh35@gmail.com",
+    password: "minh2908",
+    name: "Tran Tue Minh",
+  });
   const reduceMotion = useReducedMotion();
   const isEntry = mode === "invite" || mode === "share";
   const variants = {

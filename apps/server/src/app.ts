@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
 import { migrate } from './db/migrate.js';
-import { authenticate, bootstrapUser, checkPassword, createSession, credential, digest, encodePassword, HttpError, loginInput, personInput, projectFor, requireActor, requireCapability, roleSchema, type Actor, type UserRow, type ProjectRow } from './auth.js';
+import { authenticate, bootstrapUser, checkPassword, createSession, credential, digest, encodePassword, HttpError, loginInput, personInput, projectFor, requireActor, requireCapability, roleSchema, type Actor, type UserRow, type ProjectRow, DEV_ADMIN_EMAIL, DEV_ADMIN_PASSWORD, ensureDevAdmin } from './auth.js';
 import { board, commandInput, executeCommand, freePlacement, isDuplicate, publishChange, recordEvent } from './board.js';
 import { cacheUrl, hydrateAsset, maxBytes, mediaBytes, saveUrl } from './ingest.js';
 import { issueRealtimeTicket } from './realtime.js';
@@ -16,9 +16,10 @@ import { createPlan } from './assistant/planner.js';
 import type { WorkflowGraph, AssetId, TaskId, RunId, WorkflowId, BranchId, NodeId } from '@archiver/contracts';
 
 type AppEnv = { Variables: { actor: Actor | null } };
-export interface AppOptions { mediaRoot?: string; cacheRemote?: boolean; allowBootstrap?: boolean; startWorkerLoop?: boolean }
+export interface AppOptions { mediaRoot?: string; cacheRemote?: boolean; allowBootstrap?: boolean; startWorkerLoop?: boolean; autoDevLogin?: boolean }
 export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
   const sql = handle.sqlite; migrate(sql);
+  if (options.autoDevLogin) { void ensureDevAdmin(sql); }
   sql.exec("CREATE TABLE IF NOT EXISTS guest_shares(guest_id TEXT PRIMARY KEY,share_id TEXT NOT NULL); CREATE TABLE IF NOT EXISTS invite_projects(invite_id TEXT PRIMARY KEY,project_id TEXT NOT NULL); CREATE TABLE IF NOT EXISTS extension_tokens(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,count INTEGER NOT NULL,reset_at INTEGER NOT NULL);");
   const mediaRoot = resolve(options.mediaRoot ?? process.env.MEDIA_DIR ?? 'data/media'); mkdirSync(mediaRoot, { recursive: true });
   const app = new Hono<AppEnv>();
@@ -48,13 +49,37 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     await next();
   });
   app.get('/health', c => c.json({ status: 'ok' as const, version: '0.1.0' }));
-  app.get('/api/me', c => { const count = sql.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number }; return c.json({ actor: c.get('actor'), needsBootstrap: count.n === 0 }); });
+  app.get('/api/me', async c => {
+    let actor = c.get('actor');
+    if (!actor && options.autoDevLogin) {
+      const hostname = new URL(c.req.url).hostname;
+      if (['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
+        const devAdmin = await ensureDevAdmin(sql);
+        createSession(sql, c, devAdmin.id);
+        actor = { id: devAdmin.id, name: devAdmin.name, role: devAdmin.role, guest: false };
+      }
+    }
+    const count = sql.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number };
+    return c.json({ actor, needsBootstrap: count.n === 0 });
+  });
   app.post('/api/auth/bootstrap', async c => {
     const hostname = new URL(c.req.url).hostname;
     if (options.allowBootstrap === false || !['localhost', '127.0.0.1', '[::1]'].includes(hostname)) throw new HttpError(403, 'Tạo lead bằng lệnh bootstrap trên máy chủ.');
     const input = personInput.parse(await c.req.json()); const user = bootstrapUser(sql, { ...input, passwordHash: await encodePassword(input.password) }); createSession(sql, c, user.id); return c.json({ actor: { id: user.id, name: user.name, role: 'lead', guest: false } });
   });
-  app.post('/api/auth/login', async c => { const input = loginInput.parse(await c.req.json()); const user = sql.prepare('SELECT * FROM users WHERE email=?').get(input.email.toLowerCase()) as UserRow | undefined; if (!user || !await checkPassword(input.password, user.password_hash)) throw new HttpError(401, 'Email hoặc mật khẩu không đúng.'); createSession(sql, c, user.id); return c.json({ actor: { id: user.id, name: user.name, role: user.role, guest: false } }); });
+  app.post('/api/auth/login', async c => {
+    const input = loginInput.parse(await c.req.json());
+    const email = input.email.toLowerCase();
+    if (email === DEV_ADMIN_EMAIL.toLowerCase() && input.password === DEV_ADMIN_PASSWORD) {
+      const user = await ensureDevAdmin(sql);
+      createSession(sql, c, user.id);
+      return c.json({ actor: { id: user.id, name: user.name, role: user.role, guest: false } });
+    }
+    const user = sql.prepare('SELECT * FROM users WHERE email=?').get(email) as UserRow | undefined;
+    if (!user || !await checkPassword(input.password, user.password_hash)) throw new HttpError(401, 'Email hoặc mật khẩu không đúng.');
+    createSession(sql, c, user.id);
+    return c.json({ actor: { id: user.id, name: user.name, role: user.role, guest: false } });
+  });
   app.post('/api/auth/logout', c => { const token = credential(c.req.raw); if (token) sql.prepare('DELETE FROM sessions WHERE id=?').run(digest(token)); c.header('Set-Cookie', 'vault_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'); return c.json({ ok: true }); });
   app.get('/api/projects', c => { const actor = requireActor(c.get('actor')); const projects = actor.guest ? [projectFor(sql, actor.projectId!, actor)] : sql.prepare('SELECT p.id,p.name,p.brief,p.status,p.revision,m.role FROM projects p JOIN project_members m ON m.project_id=p.id WHERE m.user_id=? ORDER BY p.updated_at DESC').all(actor.id); return c.json({ projects }); });
   app.post('/api/projects', async c => { const actor = requireActor(c.get('actor')); if (actor.guest) throw new HttpError(403, 'Client không tạo campaign.'); const input = z.object({ name: z.string().trim().min(1).max(120) }).parse(await c.req.json()); const stamp = new Date().toISOString(); const id = randomUUID(); sql.transaction(() => { sql.prepare('INSERT INTO projects(id,name,created_at,updated_at) VALUES(?,?,?,?)').run(id, input.name, stamp, stamp); sql.prepare('INSERT INTO project_members(project_id,user_id,role,created_at) VALUES(?,?,?,?)').run(id, actor.id, 'lead', stamp); })(); return c.json({ project: projectFor(sql, id, actor) }); });

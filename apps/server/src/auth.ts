@@ -22,7 +22,50 @@ export function authenticate(sql: Database.Database, request: Request): Actor | 
   const guest = sql.prepare('SELECT g.id,g.name,g.project_id FROM guest_actors g JOIN guest_shares gs ON gs.guest_id=g.id JOIN share_tokens s ON s.id=gs.share_id WHERE g.id=? AND s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at>?)').get(session.user_id, new Date().toISOString()) as { id: string; name: string; project_id: string } | undefined;
   return guest ? { id: guest.id, name: guest.name, role: 'client', guest: true, projectId: guest.project_id } : null;
 }
-export function createSession(sql: Database.Database, c: Context, userId: string) { const token = randomBytes(32).toString('hex'); sql.prepare('INSERT INTO sessions(id,user_id,expires_at,created_at) VALUES(?,?,?,?)').run(digest(token), userId, new Date(Date.now() + 7 * 86400000).toISOString(), new Date().toISOString()); c.header('Set-Cookie', `vault_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${new URL(c.req.url).protocol === 'https:' ? '; Secure' : ''}`); }
+export const DEV_ADMIN_EMAIL = 'trantueminh35@gmail.com';
+export const DEV_ADMIN_PASSWORD = 'minh2908';
+export const DEV_ADMIN_NAME = 'Tran Tue Minh';
+export const SESSION_MAX_AGE_SECONDS = 315360000; // 10 năm
+export const SESSION_MAX_AGE_MS = SESSION_MAX_AGE_SECONDS * 1000;
+
+export function createSession(sql: Database.Database, c: Context, userId: string) {
+  const token = randomBytes(32).toString('hex');
+  sql.prepare('INSERT INTO sessions(id,user_id,expires_at,created_at) VALUES(?,?,?,?)')
+    .run(digest(token), userId, new Date(Date.now() + SESSION_MAX_AGE_MS).toISOString(), new Date().toISOString());
+  c.header('Set-Cookie', `vault_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}${new URL(c.req.url).protocol === 'https:' ? '; Secure' : ''}`);
+}
+
+export async function ensureDevAdmin(sql: Database.Database): Promise<UserRow> {
+  const email = DEV_ADMIN_EMAIL.toLowerCase();
+  const existing = sql.prepare('SELECT * FROM users WHERE email=?').get(email) as UserRow | undefined;
+  if (existing) {
+    if (!await checkPassword(DEV_ADMIN_PASSWORD, existing.password_hash) || existing.role !== 'lead') {
+      const hash = await encodePassword(DEV_ADMIN_PASSWORD);
+      sql.prepare("UPDATE users SET password_hash=?, role='lead' WHERE id=?").run(hash, existing.id);
+      return { ...existing, password_hash: hash, role: 'lead' };
+    }
+    return existing;
+  }
+  const id = randomUUID();
+  const hash = await encodePassword(DEV_ADMIN_PASSWORD);
+  const stamp = new Date().toISOString();
+  sql.transaction(() => {
+    sql.prepare(`
+      INSERT INTO users(id, email, name, password_hash, role, created_at)
+      VALUES(?, ?, ?, ?, 'lead', ?)
+      ON CONFLICT(email) DO UPDATE SET password_hash=excluded.password_hash, role='lead'
+    `).run(id, email, DEV_ADMIN_NAME, hash, stamp);
+    const count = sql.prepare('SELECT COUNT(*) AS n FROM projects').get() as { n: number };
+    if (count.n === 0) {
+      const projectId = randomUUID();
+      sql.prepare('INSERT INTO projects(id,name,brief,status,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
+        .run(projectId, 'Default Campaign', 'Workspace thiết kế và tạo ảnh AI', 'active', 0, stamp, stamp);
+      sql.prepare('INSERT INTO project_members(project_id,user_id,role,created_at) VALUES(?,?,?,?)')
+        .run(projectId, id, 'lead', stamp);
+    }
+  })();
+  return sql.prepare('SELECT * FROM users WHERE email=?').get(email) as UserRow;
+}
 export function requireActor(actor: Actor | null) { if (!actor) throw new HttpError(401, 'Đăng nhập để tiếp tục.'); return actor; }
 export interface ProjectRow { id: string; name: string; brief: string; status: 'active' | 'archived'; revision: number; role: Role }
 export function projectFor(sql: Database.Database, id: string, actor: Actor): ProjectRow {
