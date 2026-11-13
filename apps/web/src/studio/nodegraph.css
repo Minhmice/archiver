@@ -98,7 +98,12 @@
 }
 
 .ng-node[data-dragging] {
-  box-shadow: var(--shadow-lift, 0 12px 32px rgba(10, 11, 13, 0.1));
+  box-shadow: 0 20px 40px -10px rgba(10, 11, 13, 0.22), 0 0 0 1px rgba(255, 85, 0, 0.35);
+  transform: scale(1.02);
+  z-index: 10;
+}
+.ng-node[data-dragging] .ng-node-header {
+  cursor: grabbing;
 }
 
 .ng-node-header {
@@ -243,6 +248,21 @@
 
 .ng-node:hover {
   box-shadow: 0 12px 28px -6px rgba(10, 11, 13, 0.12), 0 4px 10px -2px rgba(10, 11, 13, 0.06);
+}
+.ng-edge {
+  transition: stroke 0.18s ease-out, stroke-width 0.18s ease-out;
+}
+.ng-edge:hover {
+  stroke-width: 3.5;
+  filter: drop-shadow(0 0 4px var(--ng-socket));
+}
+.ng-field input, .ng-field textarea {
+  transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out;
+}
+.ng-field input:focus-visible, .ng-field textarea:focus-visible {
+  border-color: var(--primary, #0052ff);
+  box-shadow: 0 0 0 3px rgba(0, 82, 255, 0.15);
+  outline: none;
 }
 
 .ng-socket {
