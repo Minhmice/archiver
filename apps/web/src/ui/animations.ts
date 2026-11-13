@@ -145,3 +145,99 @@ export const splashPulseHaloAnimation: Variants = {
     transition: { duration: 2, repeat: Infinity, ease: "easeInOut" },
   },
 };
+
+export interface ProjectMotionProfile {
+  target: string;
+  animation: Variants | Transition | Record<string, unknown>;
+  uxEnhancement: string;
+}
+
+export const projectMotionRegistry: Record<string, ProjectMotionProfile> = {
+  authMoodCards: {
+    target: "Auth.tsx .auth-mood-wrap",
+    animation: floatingCard3DAnimation,
+    uxEnhancement: "3D perspective levitation",
+  },
+  authSplash: {
+    target: "Auth.tsx .splash-mark",
+    animation: splashPulseHaloAnimation,
+    uxEnhancement: "Continuous pulse ring feedback",
+  },
+  authSubmit: {
+    target: "Auth.tsx .auth-submit",
+    animation: buttonPressAnimation,
+    uxEnhancement: "Tactile scale press and spinning status indicator",
+  },
+  canvasCard: {
+    target: "AssetCard.tsx .asset-card",
+    animation: cardHoverLiftAnimation,
+    uxEnhancement: "Elevation lift and layered shadow depth",
+  },
+  canvasCardSelection: {
+    target: "AssetCard.tsx .asset-ring",
+    animation: cardSelectionRingAnimation,
+    uxEnhancement: "Spring pop focus ring on item click",
+  },
+  canvasFileDrop: {
+    target: "main.tsx .canvas-drop-overlay",
+    animation: canvasFileDropOverlayAnimation,
+    uxEnhancement: "Backdrop blur overlay on desktop file drag-in",
+  },
+  topbarBrand: {
+    target: "ProjectSwitcher.tsx .brand",
+    animation: {
+      hover: { scale: 1.08, rotate: -4 },
+      transition: springSnappy,
+    },
+    uxEnhancement: "Playful tilt feedback on hover",
+  },
+  projectDropdown: {
+    target: "ProjectSwitcher.tsx .project-menu",
+    animation: menuDropdownStaggerAnimation,
+    uxEnhancement: "Staggered cascaded menu opening with chevron flip",
+  },
+  viewModeSwitcher: {
+    target: "main.tsx .view-mode-tabs",
+    animation: tabIndicatorSlideAnimation,
+    uxEnhancement: "Shared layout sliding pill indicator",
+  },
+  sidePanelTabs: {
+    target: "Panels.tsx .panel-tabs",
+    animation: tabIndicatorSlideAnimation,
+    uxEnhancement: "Segmented tab physics glide",
+  },
+  modalDialog: {
+    target: "Modal.tsx .modal-card",
+    animation: modalDialogSpringAnimation,
+    uxEnhancement: "Centered scale spring entrance with blurred scrim",
+  },
+  copyInputButton: {
+    target: "Modal.tsx CopyInput & Inspector.tsx Copy",
+    animation: iconCheckmarkCrossfadeAnimation,
+    uxEnhancement: "Crossfade into checkmark confirmation for 2s",
+  },
+  inspectorReactions: {
+    target: "Inspector.tsx .react-btn",
+    animation: reactionPopBounceAnimation,
+    uxEnhancement: "Spring pop on like or vote with rolling count",
+  },
+  toastNotifications: {
+    target: "Toasts.tsx .toast-item",
+    animation: toastNotificationSlideAnimation,
+    uxEnhancement: "Spring slide-up with glassmorphism surface",
+  },
+  nodeGraphDragging: {
+    target: "NodeGraph.tsx .ng-node",
+    animation: nodeDragElevationAnimation,
+    uxEnhancement: "Scale-up lift and glow during node manipulation",
+  },
+  nodeGraphEdgeWire: {
+    target: "NodeGraph.tsx .ng-edge",
+    animation: wireEdgeHoverGlowAnimation,
+    uxEnhancement: "Glowing hover stroke and moving dotted line on pending wire",
+  },
+};
+
+export function getAnimationFor(componentKey: keyof typeof projectMotionRegistry): ProjectMotionProfile {
+  return projectMotionRegistry[componentKey];
+}
