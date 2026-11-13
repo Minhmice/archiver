@@ -1,9 +1,7 @@
 # Design Vault: AI Node Workflow & ComfyUI Generation Engine — Architecture & Product Design
 
-## 1. Status & Intent
-
-- **Status**: Draft spec for review.
-- **Intent**: Tích hợp tính năng Studio tạo ảnh AI dạng nối node (Node-based visual workflow) vào `archiver` (Design Vault), cho phép người dùng tùy biến quy trình tạo ảnh (prompt, seed, model, sampler, image-to-image, mask inpaint, upscale, post-processing) theo ý muốn.
+- **Status**: Superseded by `2026-11-13-ai-studio-assistant-design.md`. Retained as research history; it is not an implementation contract.
+- **Intent**: Historical exploratory design for a node-based AI image workflow. It contains rejected Hybrid/ComfyUI/local-GPU options and MUST NOT guide implementation.
 - **Kế thừa từ ComfyUI**:
   - Tách bạch rõ 2 biểu diễn: **UI Graph Workflow** (nodes, edges, widgets, vị trí canvas) và **API Execution DAG** (topological execution graph, node inputs/links).
   - Chuẩn hoá Node Contract (`inputs`, `outputs`, `function/execute`, `validate_inputs`, `is_changed` caching).
