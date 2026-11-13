@@ -1,5 +1,5 @@
 .toast-region{position:fixed;z-index:1000;right:24px;bottom:24px;display:flex;width:min(430px,calc(100vw - 32px));max-height:min(60dvh,560px);flex-direction:column;justify-content:flex-end;gap:10px;overflow:hidden;pointer-events:none;font-family:var(--font-sans)}
-.toast-item{display:flex;align-items:center;gap:12px;min-height:60px;padding:11px 12px 11px 16px;border:1px solid var(--hairline);border-radius:var(--r-card);background:var(--white);box-shadow:var(--shadow-lift);color:var(--ink);pointer-events:auto}
+.toast-item{display:flex;align-items:center;gap:12px;min-height:60px;padding:11px 12px 11px 16px;border:1px solid var(--hairline);border-radius:var(--r-card);background:rgba(255,255,255,0.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:var(--shadow-lift);color:var(--ink);pointer-events:auto}
 .toast-icon{flex:none;color:var(--body)}
 .toast-success .toast-icon{color:var(--up)}
 .toast-error .toast-icon{color:var(--down)}

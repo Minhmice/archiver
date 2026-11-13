@@ -1,9 +1,9 @@
 import { AnimatePresence, motion, useAnimate, useReducedMotion, type Variants } from "framer-motion";
-import { ArrowBigUp, Copy, ExternalLink, Heart, MousePointerClick, Trash, type LucideIcon } from "lucide-react";
+import { ArrowBigUp, Check, Copy, ExternalLink, Heart, MousePointerClick, Trash, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Actor, BoardItem } from "../api";
 import { AssetPreview } from "./AssetCard";
-import { dur, ease, microSpring } from "./motion";
+import { dur, ease, microSpring, springSnappy, springGentle, springBouncy, iconCrossfadeVariants } from "./motion";
 import { cx } from "./util";
 
 const rollVariants: Variants = {
@@ -12,7 +12,6 @@ const rollVariants: Variants = {
   exit: (direction: number) => ({ y: direction > 0 ? "-100%" : "100%", opacity: 0, transition: { duration: dur.feedback, ease: ease.exit } }),
 };
 
-/** Count that rolls: old number slides out (up when it grows), new one slides in. */
 function RollingCount({ value }: { value: number }) {
   const previous = useRef(value);
   const direction = value >= previous.current ? 1 : -1;
@@ -70,10 +69,17 @@ interface InspectorProps {
 export function Inspector({ item, selected, actor, canEdit, colorFilter, onColor, onRun, onCopy }: InspectorProps) {
   const [tags, setTags] = useState(item?.tags.join(", ") || "");
   const [name, setName] = useState(item?.name || "");
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     setTags(item?.tags.join(", ") || "");
     setName(item?.name || "");
+    setCopied(false);
   }, [item?.id, item?.name, item?.tags]);
+  const handleCopy = async () => {
+    await onCopy();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
     <AnimatePresence mode="wait" initial={false}>
@@ -84,6 +90,8 @@ export function Inspector({ item, selected, actor, canEdit, colorFilter, onColor
               className="inspect-preview-inner"
               initial={{ opacity: 0, scale: 0.94 }}
               animate={{ opacity: 1, scale: 1, transition: { duration: dur.overlay, ease: ease.out, delay: 0.04 } }}
+              whileHover={{ scale: 1.02 }}
+              transition={springGentle}
             >
               <AssetPreview item={item} />
             </motion.div>
@@ -132,6 +140,9 @@ export function Inspector({ item, selected, actor, canEdit, colorFilter, onColor
                     key={value}
                     initial={{ opacity: 0, scale: 0.6 }}
                     animate={{ opacity: 1, scale: 1, transition: { duration: dur.state, ease: ease.out, delay: Math.min(index * 0.035, 0.25) } }}
+                    whileHover={{ scale: 1.15 }}
+                    whileTap={{ scale: 0.9 }}
+                    transition={springSnappy}
                   >
                     <button
                       type="button"
@@ -152,9 +163,20 @@ export function Inspector({ item, selected, actor, canEdit, colorFilter, onColor
             <ReactButton label="Vote" icon={ArrowBigUp} active={item.voted} count={item.votes || 0} onClick={() => void onRun("react", { id: item.id, kind: "vote" })} />
           </div>
           <div className="copy-row">
-            <button type="button" className="btn btn-primary" onClick={() => void onCopy()} disabled={!item.mediaUrl}>
-              <Copy size={18} strokeWidth={1.75} aria-hidden />
-              Copy PNG
+            <button type="button" className="btn btn-primary" onClick={() => void handleCopy()} disabled={!item.mediaUrl}>
+              <AnimatePresence mode="wait" initial={false}>
+                {copied ? (
+                  <motion.span key="check" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <Check size={18} strokeWidth={2} aria-hidden />
+                    Copied
+                  </motion.span>
+                ) : (
+                  <motion.span key="copy" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <Copy size={18} strokeWidth={1.75} aria-hidden />
+                    Copy PNG
+                  </motion.span>
+                )}
+              </AnimatePresence>
             </button>
             {item.mediaUrl ? (
               <a

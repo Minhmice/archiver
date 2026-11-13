@@ -1,6 +1,7 @@
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource/jetbrains-mono/500.css";
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "framer-motion";
 import { createRoot } from "react-dom/client";
 import { Crosshair, FileText, Link2, LoaderCircle, PanelRight, Plus, Search, Share2, Upload, UserPlus, X } from "lucide-react";
 import { api, type Actor, type Board, type BoardItem, type IngestMode, type Project } from "./api";
@@ -16,7 +17,7 @@ import { AssetCard } from "./ui/AssetCard";
 import { Inspector } from "./ui/Inspector";
 import { Activity, SidePanel, TrashPanel, type PanelTab } from "./ui/Panels";
 import { ProjectSwitcher } from "./ui/ProjectSwitcher";
-import { useCameraTween } from "./ui/motion";
+import { useCameraTween, springSnappy } from "./ui/motion";
 import { cx } from "./ui/util";
 import { Studio } from "./studio/Studio";
 import "./styles.css";
@@ -198,22 +199,26 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
     <header className="topbar">
       <ProjectSwitcher projects={projects} active={board.project.id} onSelect={id => void onLoad(id).catch(fail)} onCreate={() => setDialog("create")} />
       <div className="project-title"><strong>{board.project.name}</strong><span className="badge">{board.project.status}</span></div>
-      <div className="view-mode-tabs" role="tablist" aria-label="View mode">
+      <div className="view-mode-tabs" role="tablist" aria-label="View mode" style={{ position: "relative" }}>
         <button
           role="tab"
           aria-selected={viewMode === "moodboard"}
-          className={cx("btn btn-sm", viewMode === "moodboard" ? "btn-secondary active" : "btn-ghost")}
+          className={cx("btn btn-sm", viewMode === "moodboard" ? "active" : "btn-ghost")}
           onClick={() => setViewMode("moodboard")}
+          style={{ position: "relative", zIndex: 1 }}
         >
+          {viewMode === "moodboard" ? <motion.span layoutId="view-mode-pill" transition={springSnappy} style={{ position: "absolute", inset: 0, borderRadius: "calc(var(--radius-sm) - 2px)", background: "var(--bg-hover)", zIndex: -1 }} /> : null}
           Moodboard
         </button>
         {actor.role !== "client" ? (
           <button
             role="tab"
             aria-selected={viewMode === "studio"}
-            className={cx("btn btn-sm", viewMode === "studio" ? "btn-secondary active" : "btn-ghost")}
+            className={cx("btn btn-sm", viewMode === "studio" ? "active" : "btn-ghost")}
             onClick={() => setViewMode("studio")}
+            style={{ position: "relative", zIndex: 1 }}
           >
+            {viewMode === "studio" ? <motion.span layoutId="view-mode-pill" transition={springSnappy} style={{ position: "absolute", inset: 0, borderRadius: "calc(var(--radius-sm) - 2px)", background: "var(--bg-hover)", zIndex: -1 }} /> : null}
             AI Studio
           </button>
         ) : null}

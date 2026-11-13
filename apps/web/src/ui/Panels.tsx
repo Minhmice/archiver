@@ -3,7 +3,7 @@ import { Inbox, Trash2 } from "lucide-react";
 import { useRef } from "react";
 import type { BoardItem } from "../api";
 import { AssetPreview } from "./AssetCard";
-import { dur, ease, microSpring } from "./motion";
+import { dur, ease, microSpring, springSnappy } from "./motion";
 import { cx } from "./util";
 
 export const panelTabs = [
@@ -22,13 +22,10 @@ const pageVariants: Variants = {
 interface SidePanelProps {
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
-  /** Mobile sheet state; ignored on desktop. */
   open: boolean;
   trashCount: number;
   children: React.ReactNode;
 }
-
-/** Segmented pill tabs with a sliding thumb (layoutId); page content crossfades/slides with AnimatePresence. */
 export function SidePanel({ tab, onTab, open, trashCount, children }: SidePanelProps) {
   const previous = useRef(tab);
   const direction = useRef(1);
@@ -60,7 +57,7 @@ export function SidePanel({ tab, onTab, open, trashCount, children }: SidePanelP
             tabIndex={tab === value.id ? 0 : -1}
             onClick={() => onTab(value.id)}
           >
-            {tab === value.id ? <motion.span layoutId="panel-tab-thumb" className="panel-tab-thumb" transition={microSpring} /> : null}
+            {tab === value.id ? <motion.span layoutId="panel-tab-thumb" className="panel-tab-thumb" transition={springSnappy} /> : null}
             {value.label}
             {value.id === "trash" && trashCount > 0 ? <span className="tab-count num">{trashCount}</span> : null}
           </button>

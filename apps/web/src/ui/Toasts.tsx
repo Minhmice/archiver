@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { AlertCircle, Check, Info, X } from "lucide-react";
+import { springSnappy } from "./motion";
 import "./toasts.css";
 
 export type ToastTone = "success" | "error" | "info";
@@ -50,10 +51,10 @@ export function ToastProvider({ children }: { children: ReactNode }): JSX.Elemen
                 className={`toast-item toast-${toast.tone}`}
                 key={toast.id}
                 role={toast.tone === "error" ? "alert" : "status"}
-                initial={{ opacity: 0, y: reduceMotion ? 0 : 24, scale: reduceMotion ? 1 : 0.98 }}
+                initial={{ opacity: 0, y: reduceMotion ? 0 : 20, scale: reduceMotion ? 1 : 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: reduceMotion ? 0 : 8, transition: { duration: 0.14 } }}
-                transition={{ type: reduceMotion ? "tween" : "spring", stiffness: 450, damping: 32, duration: 0.2 }}
+                exit={{ opacity: 0, y: reduceMotion ? 0 : 8, scale: 0.98, transition: { duration: 0.14 } }}
+                transition={reduceMotion ? { duration: 0.15 } : springSnappy}
                 layout
               >
                 <Icon className="toast-icon" size={18} strokeWidth={1.75} aria-hidden="true" />

@@ -1631,3 +1631,105 @@ label.field {
   overflow: hidden;
   position: relative;
 }
+@keyframes shimmer-sweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes float-levitate {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes pulse-soft {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 0.75;
+  }
+}
+
+@keyframes pop-subtle {
+  0% {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.03);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.filter-chip {
+  animation: pop-subtle 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.asset-placeholder {
+  background: linear-gradient(90deg, var(--surface) 0%, var(--surface-soft) 50%, var(--surface) 100%);
+  background-size: 200% 100%;
+  animation: shimmer-sweep 2.2s infinite linear;
+}
+
+.search-pill {
+  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1), width 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.search-pill:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(255, 85, 0, 0.15);
+}
+
+.asset-card {
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.asset-card:hover {
+  transform: translateY(-4px) scale(1.01);
+}
+
+.asset-card:active {
+  transform: translateY(-1px) scale(0.995);
+}
+
+.asset-face {
+  transition: box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.asset-card:hover .asset-face {
+  box-shadow: 0 16px 32px -8px rgba(10, 11, 13, 0.16), 0 4px 12px -2px rgba(10, 11, 13, 0.08);
+}
+
+.asset-ring {
+  box-shadow: 0 0 12px rgba(255, 85, 0, 0.35);
+}
+
+.auth-status-dot, .hud-stat .num {
+  display: inline-block;
+}
+
+.auth-status-dot {
+  animation: pulse-soft 2.8s infinite ease-in-out;
+}

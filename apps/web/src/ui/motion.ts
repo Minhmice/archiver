@@ -4,7 +4,6 @@ import type { Camera } from "../canvas/types";
 
 type Bezier = [number, number, number, number];
 
-/** Same curves as the CSS custom properties in styles.css. */
 export const ease: Record<"out" | "snap" | "sheet" | "exit", Bezier> = {
  out: [0.16, 1, 0.3, 1],
  snap: [0.23, 1, 0.32, 1],
@@ -12,16 +11,62 @@ export const ease: Record<"out" | "snap" | "sheet" | "exit", Bezier> = {
  exit: [0.4, 0, 1, 1],
 };
 
-/** Seconds. feedback 120-150, state 200-280, overlay 320-420, focal 500-650. */
 export const dur = { feedback: 0.14, state: 0.24, overlay: 0.38, focal: 0.56, exit: 0.12 } as const;
 
-/** Micro-feedback spring only (icon pop, tab thumb). */
 export const microSpring = { type: "spring", stiffness: 450, damping: 32 } as const;
+export const springSnappy = { type: "spring", stiffness: 500, damping: 28 } as const;
+export const springBouncy = { type: "spring", stiffness: 400, damping: 20 } as const;
+export const springGentle = { type: "spring", stiffness: 260, damping: 26 } as const;
+export const springCriticallyDamped = { type: "spring", stiffness: 350, damping: 35 } as const;
+export const buttonPressSpring = { type: "spring", stiffness: 600, damping: 30 } as const;
+export const fadeUpVariants = {
+ hidden: { opacity: 0, y: 12 },
+ visible: { opacity: 1, y: 0, transition: { duration: 0.24, ease: ease.out } },
+ exit: { opacity: 0, y: 6, transition: { duration: 0.16, ease: ease.exit } },
+};
 
-/**
- * Eased camera moves. Wheel zoom and pan stay immediate and call `cancel()` first.
- * Reduced motion: jump straight to the target.
- */
+export const scalePopVariants = {
+ hidden: { opacity: 0, scale: 0.94 },
+ visible: { opacity: 1, scale: 1, transition: springSnappy },
+ exit: { opacity: 0, scale: 0.96, transition: { duration: 0.12 } },
+};
+
+export const sheetSlideVariants = {
+ hidden: { x: "100%", opacity: 0.4 },
+ visible: { x: 0, opacity: 1, transition: { duration: 0.32, ease: ease.out } },
+ exit: { x: "100%", opacity: 0, transition: { duration: 0.22, ease: ease.exit } },
+};
+
+export const reactionPopVariants = {
+ rest: { scale: 1 },
+ hover: { scale: 1.08, transition: springSnappy },
+ tap: { scale: 0.88, transition: { duration: 0.08 } },
+ pop: { scale: [1, 1.25, 0.95, 1], transition: springBouncy },
+};
+export const reactionBounce = reactionPopVariants;
+
+export const modalSpringVariants = {
+ hidden: { opacity: 0, scale: 0.96, y: 12 },
+ visible: { opacity: 1, scale: 1, y: 0, transition: springSnappy },
+ exit: { opacity: 0, scale: 0.98, y: 4, transition: { duration: 0.12, ease: ease.exit } },
+};
+
+export const iconCrossfadeVariants = {
+ initial: { opacity: 0, scale: 0.25, filter: "blur(4px)" },
+ animate: { opacity: 1, scale: 1, filter: "blur(0px)", transition: { duration: 0.18, ease: ease.out } },
+ exit: { opacity: 0, scale: 0.25, filter: "blur(4px)", transition: { duration: 0.12, ease: ease.exit } },
+};
+
+export const staggerListVariants = {
+ hidden: { opacity: 0 },
+ visible: {
+  opacity: 1,
+  transition: {
+   staggerChildren: 0.06,
+   delayChildren: 0.04,
+  },
+ },
+};
 export function useCameraTween(camera: Camera, setCamera: (camera: Camera) => void) {
  const reduced = useReducedMotion();
  const current = useRef(camera);

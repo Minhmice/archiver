@@ -2,7 +2,7 @@ import { motion } from "framer-motion";
 import { ImageOff, Link2, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import type { BoardItem } from "../api";
-import { microSpring } from "./motion";
+import { microSpring, springSnappy } from "./motion";
 import { cx } from "./util";
 
 export function AssetPreview({ item, variant = "display" }: { item: BoardItem; variant?: "display" | "thumbnail" }) {
@@ -20,21 +20,12 @@ export function AssetPreview({ item, variant = "display" }: { item: BoardItem; v
 interface AssetCardProps {
  item: BoardItem;
  selected: boolean;
- /** True only for a card that appeared after the board's first load. Read once at mount. */
  enter: boolean;
- /** Figma copy in flight: face presses to 0.98. */
  pressed: boolean;
- /** Non-zero key while the blue ring sweep plays (one sweep per key). */
  sweep: number;
  onPointerDown: (event: React.PointerEvent) => void;
  onDoubleClick: () => void;
 }
-
-/**
- * Canvas card. Only transform/opacity/box-shadow move: hover lift on the button, drop-in + press on `.asset-face`,
- * selection ring springs in (framer-motion) outside the clipped face, sweep is a one-shot CSS conic mask.
- * No layout animation, no AnimatePresence exit.
- */
 export function AssetCard({ item, selected, enter, pressed, sweep, onPointerDown, onDoubleClick }: AssetCardProps) {
  const [entering] = useState(enter);
  return (
@@ -51,7 +42,7 @@ export function AssetCard({ item, selected, enter, pressed, sweep, onPointerDown
     <AssetPreview item={item} />
     {item.pendingDelete ? <span className="asset-badge">Pending deletion</span> : null}
    </span>
-   {selected ? <motion.span className="asset-ring" aria-hidden initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={microSpring} /> : null}
+   {selected ? <motion.span className="asset-ring" aria-hidden initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={springSnappy} /> : null}
    {sweep ? <span key={sweep} className="asset-sweep" aria-hidden /> : null}
   </button>
  );

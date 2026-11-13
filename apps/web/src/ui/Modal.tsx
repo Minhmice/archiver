@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type FormEvent,
 import { motion, useReducedMotion } from "framer-motion";
 import { X } from "lucide-react";
 import { api, type Role } from "../api";
+import { springSnappy, ease } from "./motion";
 import "./modal.css";
 
 const ModalCloseContext = createContext<() => void>(() => { });
@@ -36,9 +37,9 @@ export function Modal({ title, children, onClose }: { title: string; children: R
     >
       <motion.div
         className="modal-card"
-        initial={{ opacity: 0, y: reduceMotion ? 0 : 8, scale: reduceMotion ? 1 : 0.96 }}
-        animate={closing ? { opacity: 0, y: reduceMotion ? 0 : 4, scale: reduceMotion ? 1 : 0.98 } : { opacity: 1, y: 0, scale: 1 }}
-        transition={closing ? { duration: reduceMotion ? 0.08 : 0.14, ease: [0.4, 0, 1, 1] } : { duration: reduceMotion ? 0.1 : 0.34, ease: [0.16, 1, 0.3, 1] }}
+        initial={{ opacity: 0, y: reduceMotion ? 0 : 10, scale: reduceMotion ? 1 : 0.96 }}
+        animate={closing ? { opacity: 0, y: reduceMotion ? 0 : 6, scale: reduceMotion ? 1 : 0.98 } : { opacity: 1, y: 0, scale: 1 }}
+        transition={closing ? { duration: reduceMotion ? 0.08 : 0.12, ease: ease.exit } : (reduceMotion ? { duration: 0.1 } : springSnappy)}
         onAnimationComplete={finishClose}
       >
         <ModalCloseContext.Provider value={requestClose}>
