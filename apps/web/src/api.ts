@@ -1,3 +1,5 @@
+import type { AssistantEvent, AssistantPlan, OptionCard, RunStatus, TaskStatus, WorkflowGraph } from "@archiver/contracts";
+
 export type Role = "lead" | "designer" | "task-giver" | "client";
 export type IngestMode = "normal" | "optimize";
 
@@ -89,6 +91,22 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 const json = (data: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(data) });
 
+/** Server payload shapes of the AI Studio routes (see apps/server/src/app.ts formatTaskRow/formatRunRow/formatPreviewRow). */
+export interface StudioWorkflow { id: string; projectId: string; name: string; revision: number; currentBranchId: string | null; graph: WorkflowGraph; createdBy: string; createdAt: string; updatedAt: string }
+export interface StudioTask {
+  id: string; projectId: string; conversationId: string; workflowId: string | null; branchId: string | null; requestedBy: string;
+  status: TaskStatus; mode: string; plan: AssistantPlan | null; planRevision: number; approvedPlanRevision: number | null;
+  attachedAssetIds: string[]; iteration: number; providerCallCount: number; stopRequested: boolean; error: string | null;
+  createdAt: string; updatedAt: string;
+}
+export interface StudioRun { id: string; taskId: string | null; branchId: string | null; iteration: number; status: RunStatus; error: string | null; requestedModel: string | null; returnedModel: string | null }
+export interface StudioPreview {
+  id: string; taskId: string; runId: string; branchId: string | null; nodeId: string; mime: string; width: number; height: number;
+  contentHash: string; inputAssetIds: string[]; selected: boolean; savedAssetId: string | null; createdAt: string;
+}
+export interface StudioEvent { id: string; taskId: string; seq: number; event: AssistantEvent; createdAt: string }
+export interface StudioTaskDetail { task: StudioTask; plan: AssistantPlan | null; events: StudioEvent[]; runs: StudioRun[]; previews: StudioPreview[] }
+
 export const api = {
   me: () => request<{ actor: Actor | null; needsBootstrap: boolean }>("/me"),
   bootstrap: (data: { name: string; email: string; password: string }) => request<{ actor: Actor }>("/auth/bootstrap", json(data)),
@@ -118,4 +136,13 @@ export const api = {
   invite: (id: string, email: string, role: Role) => request<{ token: string }>(`/projects/${encodeURIComponent(id)}/invites`, json({ email, role })),
   share: (id: string) => request<{ token: string }>(`/projects/${encodeURIComponent(id)}/shares`, json({})),
   revokeShares: (id: string) => request<{ ok: true }>(`/projects/${encodeURIComponent(id)}/shares/revoke`, json({})),
+  workflows: (projectId: string) => request<{ workflows: StudioWorkflow[] }>(`/projects/${encodeURIComponent(projectId)}/workflows`),
+  assistantTasks: (projectId: string) => request<{ tasks: StudioTask[] }>(`/projects/${encodeURIComponent(projectId)}/assistant/tasks`),
+  createAssistantTask: (projectId: string, data: { conversationKind: "personal" | "group"; brief: string; attachedAssetIds: string[]; workflowId?: string }) => request<{ task: StudioTask; plan: AssistantPlan; optionCards?: OptionCard[] }>(`/projects/${encodeURIComponent(projectId)}/assistant/tasks`, json(data)),
+  task: (taskId: string) => request<StudioTaskDetail>(`/assistant/tasks/${encodeURIComponent(taskId)}`),
+  approvePlan: (taskId: string, planRevision: number) => request<{ task: StudioTask }>(`/assistant/tasks/${encodeURIComponent(taskId)}/plan/approve`, json({ planRevision })),
+  stopTask: (taskId: string, reason?: string) => request<{ task: StudioTask }>(`/assistant/tasks/${encodeURIComponent(taskId)}/stop`, json(reason ? { reason } : {})),
+  resumeTask: (taskId: string) => request<{ task: StudioTask }>(`/assistant/tasks/${encodeURIComponent(taskId)}/resume`, json({})),
+  previews: (taskId: string) => request<{ previews: StudioPreview[] }>(`/assistant/tasks/${encodeURIComponent(taskId)}/previews`),
+  savePreview: (projectId: string, previewId: string, placeOnBoard = true) => request<{ assetId: string; boardItemId: string | null }>(`/projects/${encodeURIComponent(projectId)}/previews/${encodeURIComponent(previewId)}/save`, json({ placeOnBoard })),
 };
