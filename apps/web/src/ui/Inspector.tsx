@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useAnimate, useReducedMotion, type Variants } from "framer-motion";
-import { ArrowBigUp, Copy, Heart, MousePointerClick, Trash, type LucideIcon } from "lucide-react";
+import { ArrowBigUp, Copy, ExternalLink, Heart, MousePointerClick, Trash, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Actor, BoardItem } from "../api";
 import { AssetPreview } from "./AssetCard";
@@ -156,6 +156,18 @@ export function Inspector({ item, selected, actor, canEdit, colorFilter, onColor
               <Copy size={18} strokeWidth={1.75} aria-hidden />
               Copy PNG
             </button>
+            {item.mediaUrl ? (
+              <a
+                href={item.mediaUrl.replace(/variant=display/, 'variant=original')}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-secondary"
+                title="Mở ảnh gốc độ phân giải cao trong tab mới"
+              >
+                <ExternalLink size={18} strokeWidth={1.75} aria-hidden />
+                Original
+              </a>
+            ) : null}
           </div>
           <div className="inspect-meta">
             <div>

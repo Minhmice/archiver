@@ -154,7 +154,29 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     try { await promise; } finally { uploading.delete(commandId); }
     publishChange(project.id); return c.json({ board: board(sql, project.id, actor) });
   });
-  app.get('/api/projects/:id/media/:assetId', async c => { const actor = requireActor(c.get('actor')); projectFor(sql, c.req.param('id'), actor); if (!sql.prepare('SELECT 1 FROM assets a JOIN board_items b ON b.asset_id=a.id WHERE a.id=? AND a.project_id=?').get(c.req.param('assetId'), c.req.param('id'))) throw new HttpError(404, 'Không tìm thấy ảnh.'); const bytes = await mediaBytes(sql, mediaRoot, c.req.param('assetId'), c.req.query('variant') ?? 'display'); const original = c.req.query('variant') === 'original'; c.header('Content-Type', original ? 'application/octet-stream' : 'image/webp'); c.header('X-Content-Type-Options', 'nosniff'); c.header('Cache-Control', 'private, no-store'); c.header('Content-Security-Policy', "default-src 'none'; sandbox"); return c.body(new Uint8Array(bytes)); });
+  function detectImageMime(buffer: Buffer): string {
+    if (buffer.length >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return 'image/png';
+    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+    if (buffer.length >= 12 && buffer.subarray(0, 4).toString('utf8') === 'RIFF' && buffer.subarray(8, 12).toString('utf8') === 'WEBP') return 'image/webp';
+    if (buffer.length >= 4 && buffer.subarray(0, 4).toString('utf8') === 'GIF8') return 'image/gif';
+    if (buffer.subarray(0, 100).includes(Buffer.from('<svg'))) return 'image/svg+xml';
+    return 'application/octet-stream';
+  }
+  app.get('/api/projects/:id/media/:assetId', async c => {
+    const actor = requireActor(c.get('actor'));
+    projectFor(sql, c.req.param('id'), actor);
+    if (!sql.prepare('SELECT 1 FROM assets a JOIN board_items b ON b.asset_id=a.id WHERE a.id=? AND a.project_id=?').get(c.req.param('assetId'), c.req.param('id'))) throw new HttpError(404, 'Không tìm thấy ảnh.');
+    const bytes = await mediaBytes(sql, mediaRoot, c.req.param('assetId'), c.req.query('variant') ?? 'display');
+    const mime = detectImageMime(bytes);
+    c.header('Content-Type', mime);
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Cache-Control', 'private, no-store');
+    c.header('Content-Security-Policy', "default-src 'none'; sandbox");
+    if (c.req.query('download') === '1') {
+      c.header('Content-Disposition', 'attachment');
+    }
+    return c.body(new Uint8Array(bytes));
+  });
   if (options.cacheRemote !== false) {
     for (const job of sql.prepare("SELECT asset_id,url,mode FROM ingest_jobs WHERE status IN ('source_only','fetching','failed') AND url IS NOT NULL").all() as Array<{ asset_id: string; url: string; mode: 'normal' | 'optimize' }>) launch(cacheUrl(sql, mediaRoot, job.asset_id, job.url, job.mode));
   }
@@ -673,6 +695,14 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
       sql.prepare(`
         INSERT INTO asset_variants(id, asset_id, variant, path, byte_size, width, height, created_at)
         VALUES(?, ?, 'original', ?, ?, ?, ?, ?)
+      `).run(randomUUID(), assetId, preview.path, preview.byte_size, preview.width, preview.height, stamp);
+      sql.prepare(`
+        INSERT INTO asset_variants(id, asset_id, variant, path, byte_size, width, height, created_at)
+        VALUES(?, ?, 'display', ?, ?, ?, ?, ?)
+      `).run(randomUUID(), assetId, preview.path, preview.byte_size, preview.width, preview.height, stamp);
+      sql.prepare(`
+        INSERT INTO asset_variants(id, asset_id, variant, path, byte_size, width, height, created_at)
+        VALUES(?, ?, 'thumbnail', ?, ?, ?, ?, ?)
       `).run(randomUUID(), assetId, preview.path, preview.byte_size, preview.width, preview.height, stamp);
 
       if (input.placeOnBoard) {

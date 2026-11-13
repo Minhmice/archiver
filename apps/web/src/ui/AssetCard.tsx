@@ -5,9 +5,9 @@ import type { BoardItem } from "../api";
 import { microSpring } from "./motion";
 import { cx } from "./util";
 
-export function AssetPreview({ item }: { item: BoardItem }) {
- const src = item.thumbnailUrl || item.mediaUrl;
- if (src) return <img src={src} alt={item.name} draggable={false} />;
+export function AssetPreview({ item, variant = "display" }: { item: BoardItem; variant?: "display" | "thumbnail" }) {
+ const src = variant === "display" ? (item.mediaUrl || item.thumbnailUrl) : (item.thumbnailUrl || item.mediaUrl);
+ if (src) return <img src={src} alt={item.name} draggable={false} loading="lazy" decoding="async" />;
  const Icon = item.status === "fetching" ? LoaderCircle : item.status === "failed" ? ImageOff : Link2;
  return (
   <div className="asset-placeholder">

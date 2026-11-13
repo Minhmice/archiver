@@ -277,6 +277,7 @@ test('claimNextJob provides transactional claim and increments attempt', () => {
   const env = setupTestEnv();
   try {
     seedBaseline(env.sql);
+    const t0 = new Date('2026-11-13T10:00:00.000Z');
     enqueueGenerationJob(env.sql, {
       id: 'job-1',
       projectId: 'p1',
@@ -285,7 +286,7 @@ test('claimNextJob provides transactional claim and increments attempt', () => {
       nodeId: 'node_img',
       idempotencyKey: 'idem-claim',
       payloadHash: 'hash-claim',
-    });
+    }, t0);
 
     const clock = { now: () => new Date('2026-11-13T10:05:00.000Z') };
     const claimed = claimNextJob(env.sql, 'worker-a', 30000, clock.now());
@@ -307,6 +308,7 @@ test('heartbeatJob updates heartbeat timestamp and extends lease', () => {
   const env = setupTestEnv();
   try {
     seedBaseline(env.sql);
+    const t0 = new Date('2026-11-13T09:59:00.000Z');
     enqueueGenerationJob(env.sql, {
       id: 'job-hb',
       projectId: 'p1',
@@ -315,7 +317,7 @@ test('heartbeatJob updates heartbeat timestamp and extends lease', () => {
       nodeId: 'node_img',
       idempotencyKey: 'idem-hb',
       payloadHash: 'hash-hb',
-    });
+    }, t0);
 
     claimNextJob(env.sql, 'worker-a', 10000, new Date('2026-11-13T10:00:00.000Z'));
     const later = new Date('2026-11-13T10:00:05.000Z');
@@ -338,6 +340,7 @@ test('reclaimExpiredJobs resets expired leases back to pending', () => {
   const env = setupTestEnv();
   try {
     seedBaseline(env.sql);
+    const t0 = new Date('2026-11-13T09:59:00.000Z');
     enqueueGenerationJob(env.sql, {
       id: 'job-exp',
       projectId: 'p1',
@@ -346,7 +349,7 @@ test('reclaimExpiredJobs resets expired leases back to pending', () => {
       nodeId: 'node_img',
       idempotencyKey: 'idem-exp',
       payloadHash: 'hash-exp',
-    });
+    }, t0);
 
     claimNextJob(env.sql, 'worker-dead', 10000, new Date('2026-11-13T10:00:00.000Z'));
 
@@ -402,6 +405,7 @@ test('runWorkerOnce executes pending job to completion with preview and event', 
   const env = setupTestEnv();
   try {
     seedBaseline(env.sql);
+    const t0 = new Date('2026-11-13T10:00:00.000Z');
     enqueueGenerationJob(env.sql, {
       id: 'job-work',
       projectId: 'p1',
@@ -410,7 +414,7 @@ test('runWorkerOnce executes pending job to completion with preview and event', 
       nodeId: 'node_img',
       idempotencyKey: 'idem-work',
       payloadHash: 'hash-work',
-    });
+    }, t0);
 
     const samplePng = await createSamplePng();
     let generateCalled = false;

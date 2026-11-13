@@ -119,7 +119,7 @@ export function TrashPanel({ items, canLead, onRun }: { items: BoardItem[]; canL
         items.map(item => (
           <div className="trash-item" key={item.id}>
             <div className="trash-thumb">
-              <AssetPreview item={item} />
+              <AssetPreview item={item} variant="thumbnail" />
             </div>
             <div className="trash-info">
               <div className="trash-name">
