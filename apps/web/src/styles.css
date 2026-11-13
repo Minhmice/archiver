@@ -1765,3 +1765,45 @@ label.field {
 .auth-status-dot {
   animation: pulse-soft 2.8s infinite ease-in-out;
 }
+.canvas-drop-overlay {
+  position: absolute;
+  inset: 16px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-dialog);
+  background: rgba(10, 11, 13, 0.65);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  pointer-events: none;
+}
+
+.canvas-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 48px;
+  border: 2px dashed rgba(255, 85, 0, 0.6);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.3), 0 0 24px rgba(255, 85, 0, 0.2);
+  color: var(--ink);
+  text-align: center;
+}
+
+.canvas-drop-card svg {
+  color: var(--primary);
+  animation: float-levitate 2s ease-in-out infinite;
+}
+
+.canvas-drop-card strong {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.canvas-drop-card span {
+  font-size: 13px;
+  color: var(--muted);
+}

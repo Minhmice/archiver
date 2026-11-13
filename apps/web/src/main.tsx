@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource/jetbrains-mono/500.css";
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { createRoot } from "react-dom/client";
 import { Crosshair, FileText, Link2, LoaderCircle, PanelRight, Plus, Search, Share2, Upload, UserPlus, X } from "lucide-react";
 import { api, type Actor, type Board, type BoardItem, type IngestMode, type Project } from "./api";
@@ -94,6 +94,8 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
   const [pressedId, setPressedId] = useState<string | null>(null);
   const [sweep, setSweep] = useState<{ id: string; n: number } | null>(null);
   const sweepSeq = useRef(0);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const dragCounter = useRef(0);
   const uploadBusy = useRef(new Set<string>());
   const canvasRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ start: Point; initial: Map<string, Point> } | null>(null);
@@ -122,7 +124,42 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
   useEffect(() => { if (board) localStorage.setItem(`archiver-camera:${board.project.id}`, JSON.stringify(camera)); }, [board?.project.id, camera]);
   useEffect(() => { if (board) api.activity(board.project.id).then(result => setActivity(result.events)).catch(() => undefined); }, [board?.project.id]);
   useEffect(() => { const paste = (event: ClipboardEvent) => { const file = [...(event.clipboardData?.files || [])][0]; if (file && board && canAdd && board.project.status === "active") { event.preventDefault(); void upload(file); } }; window.addEventListener("paste", paste); return () => window.removeEventListener("paste", paste); });
-
+  useEffect(() => {
+    const onDragEnter = (e: DragEvent) => {
+      e.preventDefault();
+      if (e.dataTransfer?.types?.includes("Files")) {
+        dragCounter.current++;
+        setDraggingFiles(true);
+      }
+    };
+    const onDragLeave = (e: DragEvent) => {
+      e.preventDefault();
+      dragCounter.current--;
+      if (dragCounter.current <= 0) {
+        dragCounter.current = 0;
+        setDraggingFiles(false);
+      }
+    };
+    const onDragOver = (e: DragEvent) => { e.preventDefault(); };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      dragCounter.current = 0;
+      setDraggingFiles(false);
+      if (!board || board.project.status === "archived") return;
+      const files = [...(e.dataTransfer?.files || [])].filter(f => f.type.startsWith("image/") || f.name.endsWith(".pdf"));
+      files.forEach(upload);
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [board]);
   const copyToFigma = async (item: BoardItem) => {
     setPressedId(item.id);
     const pressStart = performance.now();
@@ -258,6 +295,23 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
               <button className="btn btn-secondary btn-sm" onClick={() => flyTo(emptyCamera)}><Crosshair size={16} strokeWidth={1.75} aria-hidden />Reset view</button>
             </div>
             {busy ? <div className="canvas-saving" role="status"><LoaderCircle className="spin" size={16} strokeWidth={1.75} aria-hidden />Saving...</div> : null}
+            <AnimatePresence>
+              {draggingFiles ? (
+                <motion.div
+                  className="canvas-drop-overlay"
+                  initial={{ opacity: 0, scale: 0.98 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.98 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <div className="canvas-drop-card">
+                    <Upload size={36} strokeWidth={2} />
+                    <strong>Drop files to add</strong>
+                    <span>PNG, WebP, JPG, or PDF</span>
+                  </div>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
           </section>
           {sheetOpen ? <div className="sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden /> : null}
           <SidePanel tab={tab} onTab={setTab} open={sheetOpen} trashCount={trashItems.length}>
