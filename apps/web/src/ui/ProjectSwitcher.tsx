@@ -2,13 +2,13 @@ import { AnimatePresence, motion, type Variants } from "framer-motion";
 import { ChevronDown, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Project } from "../api";
-import { dur, ease } from "./motion";
+import { dur, ease, springSnappy } from "./motion";
 import { cx } from "./util";
 
 const menuVariants: Variants = {
-  closed: { opacity: 0, scale: 0.96 },
-  open: { opacity: 1, scale: 1, transition: { duration: dur.state, ease: ease.out, staggerChildren: 0.03, delayChildren: 0.04 } },
-  exit: { opacity: 0, scale: 0.97, transition: { duration: dur.exit, ease: ease.exit } },
+  closed: { opacity: 0, scale: 0.95, y: -4 },
+  open: { opacity: 1, scale: 1, y: 0, transition: { duration: 0.18, ease: ease.out, staggerChildren: 0.025, delayChildren: 0.02 } },
+  exit: { opacity: 0, scale: 0.97, y: -2, transition: { duration: 0.12, ease: ease.exit } },
 };
 
 const itemVariants: Variants = {
@@ -23,7 +23,6 @@ interface ProjectSwitcherProps {
   onCreate: () => void;
 }
 
-/** Brand trigger + project menu. Scales from top-left, items stagger; closes on outside pointer, Escape, or choice. */
 export function ProjectSwitcher({ projects, active, onSelect, onCreate }: ProjectSwitcherProps) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -40,7 +39,6 @@ export function ProjectSwitcher({ projects, active, onSelect, onCreate }: Projec
       setOpen(false);
       trigger.current?.focus();
     };
-    // capture: canvas cards stopPropagation on pointerdown
     document.addEventListener("pointerdown", away, true);
     document.addEventListener("keydown", escape);
     menu.current?.querySelector<HTMLElement>(".current, button")?.focus();
@@ -65,7 +63,9 @@ export function ProjectSwitcher({ projects, active, onSelect, onCreate }: Projec
       <button ref={trigger} type="button" className="brand" onClick={() => setOpen(value => !value)} aria-expanded={open} aria-haspopup="menu">
         <span className="brand-mark">A</span>
         <span className="brand-name">Archiver</span>
-        <ChevronDown className="chevron" size={16} strokeWidth={1.75} aria-hidden />
+        <motion.span animate={{ rotate: open ? 180 : 0 }} transition={springSnappy} style={{ display: "inline-flex" }}>
+          <ChevronDown className="chevron" size={16} strokeWidth={1.75} aria-hidden />
+        </motion.span>
       </button>
       <AnimatePresence>
         {open ? (

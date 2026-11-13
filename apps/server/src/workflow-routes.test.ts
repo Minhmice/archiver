@@ -237,3 +237,65 @@ test('AI Studio workflow routes: authorization, lifecycle, and preview save', as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('AI Studio assistant task created without workflowId can approve and run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vault-workflow-default-'));
+  const db = createDatabase(join(dir, 'vault.sqlite'));
+  const mediaRoot = join(dir, 'media');
+  mkdirSync(mediaRoot, { recursive: true });
+  const app = createApp(db, { mediaRoot, cacheRemote: false, startWorkerLoop: false });
+
+  const post = (path: string, data: unknown, cookie = '') =>
+    app.request(`http://localhost${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Vault-Request': '1', Cookie: cookie },
+      body: JSON.stringify(data),
+    });
+
+  try {
+    const bootstrap = await post('/api/auth/bootstrap', {
+      name: 'Lead User',
+      email: 'lead@vault.test',
+      password: 'password123',
+    });
+    assert.equal(bootstrap.status, 200);
+    const leadCookie = bootstrap.headers.get('set-cookie')?.split(';')[0] ?? '';
+
+    const createProjectRes = await post('/api/projects', { name: 'Campaign Without Custom WF' }, leadCookie);
+    assert.equal(createProjectRes.status, 200);
+    const projectBody = await createProjectRes.json() as { project: { id: string } };
+    const projectId = projectBody.project.id;
+
+    const createTaskRes = await post(`/api/projects/${projectId}/assistant/tasks`, {
+      conversationKind: 'group',
+      brief: 'Generate brand logo for coffee shop',
+      attachedAssetIds: [],
+    }, leadCookie);
+    assert.equal(createTaskRes.status, 200);
+    const taskBody = await createTaskRes.json() as { task: { id: string; status: string } };
+    const taskId = taskBody.task.id;
+
+    const approvePlanRes = await post(`/api/assistant/tasks/${taskId}/plan/approve`, {
+      planRevision: 1,
+    }, leadCookie);
+    assert.equal(approvePlanRes.status, 200);
+    const approvedBody = await approvePlanRes.json() as { task: { status: string; approvedPlanRevision: number } };
+    const approvedTask = approvedBody.task;
+    assert.equal(approvedTask.status, 'running');
+    assert.equal(approvedTask.approvedPlanRevision, 1);
+
+    const runRow = db.sqlite.prepare('SELECT * FROM workflow_runs WHERE task_id = ?').get(taskId) as { workflow_id: string; graph_snapshot: string } | undefined;
+    assert.ok(runRow);
+    assert.ok(runRow.workflow_id);
+    assert.notEqual(runRow.workflow_id, 'default-wf');
+    const wfRow = db.sqlite.prepare('SELECT * FROM workflows WHERE id = ?').get(runRow.workflow_id) as { id: string } | undefined;
+    assert.ok(wfRow, 'Workflow referenced by run must exist in workflows table');
+
+    const graphObj = JSON.parse(runRow.graph_snapshot);
+    assert.ok(Array.isArray(graphObj.nodes));
+    assert.ok(graphObj.nodes.length > 0, 'Run graph must contain executable nodes');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

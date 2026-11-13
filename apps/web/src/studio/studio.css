@@ -1,4 +1,3 @@
-/* AI Studio shell: assistant panel + preview gallery. Consumes tokens from styles.css. */
 .studio {
   display: grid;
   grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
@@ -118,9 +117,11 @@
   list-style: none;
 }
 
-.studio-preview { display: grid; gap: 6px; align-content: start; padding: 10px; border: 1px solid var(--hairline); border-radius: var(--r-card); background: var(--white); }
-.studio-preview-pick { position: relative; display: block; cursor: pointer; }
-.studio-preview-pick img { display: block; width: 100%; height: auto; border-radius: var(--r-input); background: var(--surface-strong); }
+.studio-preview { display: grid; gap: 6px; align-content: start; padding: 10px; border: 1px solid var(--hairline); border-radius: var(--r-card); background: var(--white); transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1); }
+.studio-preview:hover { transform: translateY(-3px); box-shadow: 0 14px 28px -6px rgba(10, 11, 13, 0.12), 0 4px 10px -2px rgba(10, 11, 13, 0.06); }
+.studio-preview-pick { position: relative; display: block; cursor: pointer; overflow: hidden; border-radius: var(--r-input); }
+.studio-preview-pick img { display: block; width: 100%; height: auto; border-radius: var(--r-input); background: var(--surface-strong); transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
+.studio-preview:hover .studio-preview-pick img { transform: scale(1.025); }
 .studio-preview-pick input { position: absolute; top: 8px; left: 8px; width: 20px; height: 20px; accent-color: var(--primary); }
 .studio-preview-pick:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--r-input); }
 .studio-preview-pick:has(input:checked) img { box-shadow: 0 0 0 3px var(--primary); }

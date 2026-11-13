@@ -13,7 +13,7 @@ import { validateWorkflow } from './workflow/graph.js';
 import { enqueueGenerationJob, requestTaskStop, recordAssistantEvent } from './workflow/queue.js';
 import { startWorker, stopWorker, type WorkerHandle } from './workflow/worker.js';
 import { createPlan } from './assistant/planner.js';
-import type { WorkflowGraph, AssetId, TaskId, RunId, WorkflowId, BranchId, NodeId } from '@archiver/contracts';
+import type { WorkflowGraph, WorkflowNode, WorkflowEdge, AssetId, TaskId, RunId, WorkflowId, BranchId, NodeId, EdgeId, ProjectId } from '@archiver/contracts';
 
 type AppEnv = { Variables: { actor: Actor | null } };
 export interface AppOptions { mediaRoot?: string; cacheRemote?: boolean; allowBootstrap?: boolean; startWorkerLoop?: boolean; autoDevLogin?: boolean }
@@ -184,6 +184,131 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
   function requireAISuitability(project: ProjectRow) {
     if (project.role === 'client') throw new HttpError(403, 'Client không có quyền sử dụng AI Studio.');
     if (project.status === 'archived') throw new HttpError(409, 'Campaign đã lưu trữ, chỉ có thể xem.');
+  }
+  function createDefaultGraph(
+    projectId: string,
+    workflowId: string,
+    branchId: string,
+    options: { prompt?: string; assetId?: string } = {},
+  ): WorkflowGraph {
+    const nodes: WorkflowNode[] = [
+      {
+        id: 'node-prompt' as unknown as NodeId,
+        type: 'PromptText',
+        position: { x: 0, y: 0 },
+        widgetValues: { text: options.prompt ?? '' },
+      },
+    ];
+    const edges: WorkflowEdge[] = [];
+
+    if (options.assetId) {
+      nodes.push({
+        id: 'node-ref' as unknown as NodeId,
+        type: 'ReferenceImage',
+        position: { x: 0, y: 150 },
+        widgetValues: { assetId: options.assetId },
+      });
+    }
+
+    nodes.push({
+      id: 'node-image-gen' as unknown as NodeId,
+      type: 'NineRouterImage',
+      position: { x: 250, y: 0 },
+      widgetValues: {},
+    });
+
+    edges.push({
+      id: 'edge-prompt-to-image' as unknown as EdgeId,
+      source: 'node-prompt' as unknown as NodeId,
+      sourceSlot: 'text',
+      target: 'node-image-gen' as unknown as NodeId,
+      targetSlot: 'prompt',
+    });
+
+    if (options.assetId) {
+      edges.push({
+        id: 'edge-ref-to-image' as unknown as EdgeId,
+        source: 'node-ref' as unknown as NodeId,
+        sourceSlot: 'image',
+        target: 'node-image-gen' as unknown as NodeId,
+        targetSlot: 'reference',
+      });
+    }
+
+    nodes.push({
+      id: 'node-preview' as unknown as NodeId,
+      type: 'Preview',
+      position: { x: 500, y: 0 },
+      widgetValues: {},
+    });
+
+    edges.push({
+      id: 'edge-image-to-preview' as unknown as EdgeId,
+      source: 'node-image-gen' as unknown as NodeId,
+      sourceSlot: 'image',
+      target: 'node-preview' as unknown as NodeId,
+      targetSlot: 'image',
+    });
+
+    return {
+      projectId: projectId as unknown as ProjectId,
+      workflowId: workflowId as unknown as WorkflowId,
+      revision: 1,
+      branchId: branchId as unknown as BranchId,
+      nodes,
+      edges,
+    };
+  }
+
+  function ensureDefaultWorkflow(
+    projectId: string,
+    actorId: string,
+  ): { id: string; branchId: string; graph: WorkflowGraph } {
+    const existingWf = sql.prepare(
+      'SELECT id, current_branch_id, graph FROM workflows WHERE project_id = ? ORDER BY created_at ASC LIMIT 1'
+    ).get(projectId) as { id: string; current_branch_id: string | null; graph: string } | undefined;
+
+    if (existingWf) {
+      let branchId = existingWf.current_branch_id;
+      if (!branchId) {
+        const existingBranch = sql.prepare(
+          'SELECT id FROM workflow_branches WHERE workflow_id = ? ORDER BY created_at ASC LIMIT 1'
+        ).get(existingWf.id) as { id: string } | undefined;
+        branchId = existingBranch?.id ?? null;
+      }
+      if (!branchId) {
+        branchId = randomUUID();
+        const stamp = new Date().toISOString();
+        const defaultBranchGraph = createDefaultGraph(projectId, existingWf.id, branchId);
+        sql.prepare(
+          'INSERT INTO workflow_branches(id, workflow_id, project_id, name, base_revision, graph, created_by, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).run(branchId, existingWf.id, projectId, 'main', 1, JSON.stringify(defaultBranchGraph), actorId, stamp, stamp);
+        sql.prepare('UPDATE workflows SET current_branch_id = ? WHERE id = ?').run(branchId, existingWf.id);
+      }
+      let graphObj: WorkflowGraph;
+      try {
+        graphObj = JSON.parse(existingWf.graph) as WorkflowGraph;
+      } catch {
+        graphObj = createDefaultGraph(projectId, existingWf.id, branchId);
+      }
+      return { id: existingWf.id, branchId, graph: graphObj };
+    }
+
+    const id = randomUUID();
+    const branchId = randomUUID();
+    const stamp = new Date().toISOString();
+    const defaultGraph = createDefaultGraph(projectId, id, branchId);
+
+    sql.transaction(() => {
+      sql.prepare(
+        'INSERT INTO workflows(id, project_id, name, revision, current_branch_id, graph, created_by, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, projectId, 'Default Workflow', 1, branchId, JSON.stringify(defaultGraph), actorId, stamp, stamp);
+      sql.prepare(
+        'INSERT INTO workflow_branches(id, workflow_id, project_id, name, base_revision, graph, created_by, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(branchId, id, projectId, 'main', 1, JSON.stringify(defaultGraph), actorId, stamp, stamp);
+    })();
+
+    return { id, branchId, graph: defaultGraph };
   }
 
   app.get('/api/projects/:id/workflows', c => {
@@ -373,15 +498,27 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
       },
     });
 
+    let workflowId = input.workflowId ?? null;
+    let branchId: string | null = null;
+    if (workflowId) {
+      const wf = sql.prepare('SELECT id, current_branch_id FROM workflows WHERE id = ? AND project_id = ?').get(workflowId, project.id) as { id: string; current_branch_id: string | null } | undefined;
+      if (!wf) throw new HttpError(404, 'Không tìm thấy workflow.');
+      branchId = wf.current_branch_id;
+    } else {
+      const def = ensureDefaultWorkflow(project.id, actor.id);
+      workflowId = def.id;
+      branchId = def.branchId;
+    }
+
     sql.transaction(() => {
       sql.prepare(`
         INSERT INTO assistant_tasks(
-          id, project_id, conversation_id, workflow_id, requested_by,
+          id, project_id, conversation_id, workflow_id, branch_id, requested_by,
           status, mode, plan, plan_revision, attached_asset_ids,
           iteration, provider_call_count, stop_requested, created_at, updated_at
-        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        taskId, project.id, convId, input.workflowId ?? null, actor.id,
+        taskId, project.id, convId, workflowId, branchId, actor.id,
         'planning', 'automatic', JSON.stringify(planResult.plan), planResult.plan.revision,
         JSON.stringify(input.attachedAssetIds), 0, 0, 0, stamp, stamp
       );
@@ -512,10 +649,57 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
         },
       }, actor.id, stamp);
 
-      const graphSnapshot = taskRow.workflow_id
-        ? (sql.prepare('SELECT graph FROM workflows WHERE id = ?').get(taskRow.workflow_id) as any)?.graph ?? '{}'
-        : '{}';
-      const parsedGraph = typeof graphSnapshot === 'string' ? JSON.parse(graphSnapshot) : graphSnapshot;
+      let workflowId = taskRow.workflow_id as string | null;
+      let branchId = taskRow.branch_id as string | null;
+      let graphSnapshot: WorkflowGraph | null = null;
+
+      if (workflowId) {
+        const wfRow = sql.prepare('SELECT id, current_branch_id, graph FROM workflows WHERE id = ?').get(workflowId) as { id: string; current_branch_id: string | null; graph: string } | undefined;
+        if (wfRow) {
+          branchId = branchId ?? wfRow.current_branch_id;
+          try {
+            graphSnapshot = JSON.parse(wfRow.graph) as WorkflowGraph;
+          } catch {
+            graphSnapshot = null;
+          }
+        } else {
+          workflowId = null;
+        }
+      }
+
+      if (!workflowId) {
+        const def = ensureDefaultWorkflow(taskRow.project_id, actor.id);
+        workflowId = def.id;
+        branchId = def.branchId;
+        graphSnapshot = def.graph;
+        sql.prepare('UPDATE assistant_tasks SET workflow_id = ?, branch_id = ? WHERE id = ?').run(workflowId, branchId, taskRow.id);
+      }
+
+      let attachedAssetList: string[] = [];
+      try {
+        attachedAssetList = typeof taskRow.attached_asset_ids === 'string'
+          ? JSON.parse(taskRow.attached_asset_ids || '[]')
+          : (taskRow.attached_asset_ids ?? []);
+      } catch {
+        attachedAssetList = [];
+      }
+      const planRefs = plan.references as Array<{ assetId?: string }> | undefined;
+      const firstRefAssetId = planRefs?.[0]?.assetId ?? attachedAssetList[0];
+
+      const parsedGraph = (graphSnapshot && Array.isArray(graphSnapshot.nodes) && graphSnapshot.nodes.length > 0)
+        ? graphSnapshot
+        : createDefaultGraph(taskRow.project_id, workflowId, branchId ?? 'main', {
+            prompt: plan.goal,
+            assetId: firstRefAssetId,
+          });
+
+      if (parsedGraph && Array.isArray(parsedGraph.nodes)) {
+        for (const node of parsedGraph.nodes) {
+          if (node.type === 'PromptText' && (!node.widgetValues?.text || node.widgetValues.text === '')) {
+            node.widgetValues = { ...node.widgetValues, text: plan.goal };
+          }
+        }
+      }
 
       sql.prepare(`
         INSERT INTO workflow_runs(
@@ -524,8 +708,8 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
           created_by, created_at, updated_at
         ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
-        runId, taskRow.project_id, taskRow.id, taskRow.workflow_id ?? 'default-wf',
-        taskRow.branch_id ?? null, 1, 'queued', JSON.stringify(parsedGraph),
+        runId, taskRow.project_id, taskRow.id, workflowId,
+        branchId ?? null, 1, 'queued', JSON.stringify(parsedGraph),
         JSON.stringify({ goal: plan.goal, references: plan.references }),
         plan.imageModel ?? 'ag/gemini-3.1-flash-image', actor.id, stamp, stamp
       );
@@ -607,10 +791,28 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
         by: actor.id,
       }, actor.id, stamp);
 
-      const pendingCount = (sql.prepare("SELECT COUNT(*) AS c FROM generation_jobs WHERE task_id = ? AND status IN ('pending', 'claimed')").get(taskRow.id) as any).c;
+      const countRow = sql.prepare("SELECT COUNT(*) AS c FROM generation_jobs WHERE task_id = ? AND status IN ('pending', 'claimed')").get(taskRow.id);
+      const pendingCount = countRow && typeof countRow === 'object' && 'c' in countRow && typeof countRow.c === 'number' ? countRow.c : 0;
       if (pendingCount === 0 && taskRow.approved_plan_revision) {
-        const plan = taskRow.plan ? JSON.parse(taskRow.plan) : null;
+        const plan = taskRow.plan ? (typeof taskRow.plan === 'string' ? JSON.parse(taskRow.plan) : taskRow.plan) : null;
         const runId = randomUUID();
+        let workflowId = taskRow.workflow_id as string | null;
+        let branchId = taskRow.branch_id as string | null;
+        if (!workflowId) {
+          const def = ensureDefaultWorkflow(taskRow.project_id, actor.id);
+          workflowId = def.id;
+          branchId = def.branchId;
+          sql.prepare('UPDATE assistant_tasks SET workflow_id = ?, branch_id = ? WHERE id = ?').run(workflowId, branchId, taskRow.id);
+        }
+        let graphObj: WorkflowGraph | null = null;
+        const wfRow = sql.prepare('SELECT graph FROM workflows WHERE id = ?').get(workflowId) as { graph: string } | undefined;
+        if (wfRow) {
+          try { graphObj = JSON.parse(wfRow.graph) as WorkflowGraph; } catch { graphObj = null; }
+        }
+        const resumeGraph = (graphObj && Array.isArray(graphObj.nodes) && graphObj.nodes.length > 0)
+          ? graphObj
+          : createDefaultGraph(taskRow.project_id, workflowId, branchId ?? 'main', { prompt: plan?.goal });
+
         sql.prepare(`
           INSERT INTO workflow_runs(
             id, project_id, task_id, workflow_id, branch_id, iteration,
@@ -618,8 +820,8 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
             created_by, created_at, updated_at
           ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(
-          runId, taskRow.project_id, taskRow.id, taskRow.workflow_id ?? 'default-wf',
-          taskRow.branch_id ?? null, (taskRow.iteration || 0) + 1, 'queued', '{}',
+          runId, taskRow.project_id, taskRow.id, workflowId,
+          branchId ?? null, (taskRow.iteration || 0) + 1, 'queued', JSON.stringify(resumeGraph),
           JSON.stringify({ goal: plan?.goal }), plan?.imageModel ?? 'ag/gemini-3.1-flash-image',
           actor.id, stamp, stamp
         );
