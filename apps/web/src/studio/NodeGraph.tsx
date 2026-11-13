@@ -30,9 +30,7 @@ export type ConnectResult = { ok: true; graph: WorkflowGraph } | { ok: false; er
 
 export interface NodeGraphProps {
   graph: WorkflowGraph;
-  /** Registry metadata (same shape the server registry exposes). */
   definitions: WorkflowNodeDefinition[];
-  /** Immutable branch snapshots render read-only. */
   readOnly?: boolean;
   initialCamera?: Camera;
   onChange: (graph: WorkflowGraph) => void;
@@ -46,7 +44,6 @@ interface WidgetField {
   kind: "text" | "textarea";
 }
 
-// Registry carries sockets only; widget fields known to the server worker live here.
 const KNOWN_WIDGETS: Partial<Record<string, WidgetField[]>> = {
   PromptText: [{ key: "text", label: "Text", kind: "textarea" }],
   ReferenceImage: [{ key: "assetId", label: "Asset ID", kind: "text" }],
@@ -78,7 +75,6 @@ function reaches(edges: WorkflowEdge[], from: NodeId, to: NodeId): boolean {
   return false;
 }
 
-/** Validates before building a graph: nothing is emitted for an incompatible wire. Never mutates `graph`. */
 export function connectSockets(
   graph: WorkflowGraph,
   defs: Map<string, WorkflowNodeDefinition>,
@@ -102,7 +98,6 @@ export function connectSockets(
     target: target.nodeId,
     targetSlot: target.slot,
   };
-  // Single-input socket: the new edge replaces whatever was wired there.
   const edges = graph.edges.filter((existing) => !(existing.target === target.nodeId && existing.targetSlot === target.slot));
   return { ok: true, graph: { ...graph, edges: [...edges, edge] } };
 }
@@ -221,7 +216,6 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
           onChangeRef.current(moveNode(graphRef.current, action.id, position));
         }
       }
-      // Pointer-started wires that did not land on a socket are dropped; keyboard-armed wires persist.
       if (wireRef.current?.pointer) setWire(null);
     };
     window.addEventListener("pointermove", onMove);
@@ -367,7 +361,6 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
           }
         }}
         onClick={(event) => {
-          // detail === 0 is a keyboard-synthesised click, already handled by onKeyDown.
           if (event.detail > 0) activateSocket(ref, direction, socket);
         }}
         onKeyDown={(event) => onSocketKeyDown(event, ref, direction, socket)}

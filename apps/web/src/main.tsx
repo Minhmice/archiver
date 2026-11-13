@@ -111,8 +111,6 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
   const canEdit = canMove;
   const canLead = actor.role === "lead";
 
-  // Asset entry: ids present when the board (project) first loads never animate; only ids that appear later do.
-  // Culling re-mounts keep their id in this set, so panning never replays the drop-in.
   const seen = useRef<{ project: string; ids: Set<string> } | null>(null);
   if (board && seen.current?.project !== board.project.id) seen.current = { project: board.project.id, ids: new Set(items.map(item => item.id)) };
   const enterIds = seen.current?.ids;
@@ -125,8 +123,6 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
   useEffect(() => { if (board) api.activity(board.project.id).then(result => setActivity(result.events)).catch(() => undefined); }, [board?.project.id]);
   useEffect(() => { const paste = (event: ClipboardEvent) => { const file = [...(event.clipboardData?.files || [])][0]; if (file && board && canAdd && board.project.status === "active") { event.preventDefault(); void upload(file); } }; window.addEventListener("paste", paste); return () => window.removeEventListener("paste", paste); });
 
-  // Focal moment: card presses to 0.98 while the PNG is prepared, blue ring sweeps once on success, toast confirms.
-  // The clipboard call stays synchronous inside the user gesture; the press hold (160ms) is UI-only.
   const copyToFigma = async (item: BoardItem) => {
     setPressedId(item.id);
     const pressStart = performance.now();
@@ -153,7 +149,6 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
   const upload = async (file: File) => { if (!board || board.project.status === "archived" || !canAdd) return; const point = cameraToWorld({ x: 160, y: 120 }, camera); const entry: PendingUpload = { id: crypto.randomUUID(), projectId: board.project.id, file, name: file.name, type: file.type, mode, x: point.x, y: point.y, commandId: crypto.randomUUID(), error: "", createdAt: Date.now() }; try { await enqueueUpload(entry); setOutbox(await listUploads()); await runUpload(entry); } catch (cause) { fail(cause); } };
   useEffect(() => { for (const entry of outbox.filter(value => !value.error)) void runUpload(entry); }, [outbox.length]);
 
-  // Outbox entries render as persistent toasts with Retry/Remove; gone entries dismiss their toast.
   const runUploadRef = useRef(runUpload);
   runUploadRef.current = runUpload;
   const outboxToasts = useRef(new Set<string>());
@@ -190,7 +185,6 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
     </div>
   );
 
-  // Dot grid is locked to the camera: spacing scales with zoom (coarsened when zoomed out), offset follows pan.
   const dot = 24 * camera.zoom * (camera.zoom < 0.4 ? 4 : camera.zoom < 0.8 ? 2 : 1);
   const trashItems = items.filter(item => item.deletedAt || item.pendingDelete);
   const initial = (name: string) => name.slice(0, 1).toUpperCase();

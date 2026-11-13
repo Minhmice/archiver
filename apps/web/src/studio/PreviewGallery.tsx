@@ -8,7 +8,6 @@ export interface PreviewGalleryProps {
   names: Record<string, string>;
   mediaUrl: (previewId: string) => string;
   canSave: boolean;
-  /** Saves each id; resolves to a map of failed ids to messages. */
   onSave: (ids: string[]) => Promise<Record<string, string>>;
 }
 
