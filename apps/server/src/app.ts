@@ -5,13 +5,18 @@ import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
 import { migrate } from './db/migrate.js';
-import { authenticate, bootstrapUser, checkPassword, createSession, credential, digest, encodePassword, HttpError, loginInput, personInput, projectFor, requireActor, requireCapability, roleSchema, type Actor, type UserRow } from './auth.js';
+import { authenticate, bootstrapUser, checkPassword, createSession, credential, digest, encodePassword, HttpError, loginInput, personInput, projectFor, requireActor, requireCapability, roleSchema, type Actor, type UserRow, type ProjectRow } from './auth.js';
 import { board, commandInput, executeCommand, freePlacement, isDuplicate, publishChange, recordEvent } from './board.js';
 import { cacheUrl, hydrateAsset, maxBytes, mediaBytes, saveUrl } from './ingest.js';
 import { issueRealtimeTicket } from './realtime.js';
+import { validateWorkflow } from './workflow/graph.js';
+import { enqueueGenerationJob, requestTaskStop, recordAssistantEvent } from './workflow/queue.js';
+import { startWorker, stopWorker, type WorkerHandle } from './workflow/worker.js';
+import { createPlan } from './assistant/planner.js';
+import type { WorkflowGraph, AssetId, TaskId, RunId, WorkflowId, BranchId, NodeId } from '@archiver/contracts';
 
 type AppEnv = { Variables: { actor: Actor | null } };
-export interface AppOptions { mediaRoot?: string; cacheRemote?: boolean; allowBootstrap?: boolean }
+export interface AppOptions { mediaRoot?: string; cacheRemote?: boolean; allowBootstrap?: boolean; startWorkerLoop?: boolean }
 export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
   const sql = handle.sqlite; migrate(sql);
   sql.exec("CREATE TABLE IF NOT EXISTS guest_shares(guest_id TEXT PRIMARY KEY,share_id TEXT NOT NULL); CREATE TABLE IF NOT EXISTS invite_projects(invite_id TEXT PRIMARY KEY,project_id TEXT NOT NULL); CREATE TABLE IF NOT EXISTS extension_tokens(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,count INTEGER NOT NULL,reset_at INTEGER NOT NULL);");
@@ -128,6 +133,713 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
   if (options.cacheRemote !== false) {
     for (const job of sql.prepare("SELECT asset_id,url,mode FROM ingest_jobs WHERE status IN ('source_only','fetching','failed') AND url IS NOT NULL").all() as Array<{ asset_id: string; url: string; mode: 'normal' | 'optimize' }>) launch(cacheUrl(sql, mediaRoot, job.asset_id, job.url, job.mode));
   }
-  return app;
+  // --- AI Studio Routes ---------------------------------------------------
+  function requireAISuitability(project: ProjectRow) {
+    if (project.role === 'client') throw new HttpError(403, 'Client không có quyền sử dụng AI Studio.');
+    if (project.status === 'archived') throw new HttpError(409, 'Campaign đã lưu trữ, chỉ có thể xem.');
+  }
+
+  app.get('/api/projects/:id/workflows', c => {
+    const actor = requireActor(c.get('actor'));
+    const project = projectFor(sql, c.req.param('id'), actor);
+    requireAISuitability(project);
+    const rows = sql.prepare(
+      'SELECT id, project_id, name, revision, current_branch_id, graph, created_by, created_at, updated_at FROM workflows WHERE project_id = ? ORDER BY updated_at DESC'
+    ).all(project.id) as Array<{
+      id: string; project_id: string; name: string; revision: number; current_branch_id: string | null;
+      graph: string; created_by: string; created_at: string; updated_at: string;
+    }>;
+    const workflows = rows.map(r => ({
+      id: r.id,
+      projectId: r.project_id,
+      name: r.name,
+      revision: r.revision,
+      currentBranchId: r.current_branch_id,
+      graph: typeof r.graph === 'string' ? JSON.parse(r.graph || '{}') : r.graph,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+    return c.json({ workflows });
+  });
+
+  app.post('/api/projects/:id/workflows', async c => {
+    const actor = requireActor(c.get('actor'));
+    const project = projectFor(sql, c.req.param('id'), actor);
+    requireAISuitability(project);
+    const input = z.object({
+      name: z.string().trim().min(1).max(120),
+      graph: z.any().optional(),
+    }).parse(await c.req.json());
+    const id = randomUUID();
+    const branchId = randomUUID();
+    const stamp = new Date().toISOString();
+    const initialGraph = input.graph ?? {
+      id,
+      projectId: project.id,
+      name: input.name,
+      nodes: [],
+      edges: [],
+      revision: 1,
+    };
+    sql.transaction(() => {
+      sql.prepare(
+        'INSERT INTO workflows(id, project_id, name, revision, current_branch_id, graph, created_by, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(id, project.id, input.name, 1, branchId, JSON.stringify(initialGraph), actor.id, stamp, stamp);
+      sql.prepare(
+        'INSERT INTO workflow_branches(id, workflow_id, project_id, name, base_revision, graph, created_by, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(branchId, id, project.id, 'main', 1, JSON.stringify(initialGraph), actor.id, stamp, stamp);
+    })();
+    publishChange(project.id);
+    return c.json({
+      workflow: {
+        id,
+        projectId: project.id,
+        name: input.name,
+        revision: 1,
+        currentBranchId: branchId,
+        graph: initialGraph,
+        createdBy: actor.id,
+        createdAt: stamp,
+        updatedAt: stamp,
+      }
+    });
+  });
+
+  app.get('/api/workflows/:id', c => {
+    const actor = requireActor(c.get('actor'));
+    const wf = sql.prepare('SELECT * FROM workflows WHERE id = ?').get(c.req.param('id')) as {
+      id: string; project_id: string; name: string; revision: number; current_branch_id: string | null;
+      graph: string; created_by: string; created_at: string; updated_at: string;
+    } | undefined;
+    if (!wf) throw new HttpError(404, 'Không tìm thấy workflow.');
+    const project = projectFor(sql, wf.project_id, actor);
+    requireAISuitability(project);
+    return c.json({
+      workflow: {
+        id: wf.id,
+        projectId: wf.project_id,
+        name: wf.name,
+        revision: wf.revision,
+        currentBranchId: wf.current_branch_id,
+        graph: typeof wf.graph === 'string' ? JSON.parse(wf.graph || '{}') : wf.graph,
+        createdBy: wf.created_by,
+        createdAt: wf.created_at,
+        updatedAt: wf.updated_at,
+      }
+    });
+  });
+
+  app.put('/api/workflows/:id', async c => {
+    const actor = requireActor(c.get('actor'));
+    const wf = sql.prepare('SELECT * FROM workflows WHERE id = ?').get(c.req.param('id')) as {
+      id: string; project_id: string; name: string; revision: number; current_branch_id: string | null;
+      graph: string; created_by: string; created_at: string; updated_at: string;
+    } | undefined;
+    if (!wf) throw new HttpError(404, 'Không tìm thấy workflow.');
+    const project = projectFor(sql, wf.project_id, actor);
+    requireAISuitability(project);
+    const input = z.object({
+      name: z.string().trim().min(1).max(120).optional(),
+      baseRevision: z.number().int(),
+      graph: z.object({
+        nodes: z.array(z.any()),
+        edges: z.array(z.any()),
+      }),
+    }).parse(await c.req.json());
+    if (input.baseRevision !== wf.revision) {
+      throw new HttpError(409, 'Workflow đã bị thay đổi bởi người khác. Vui lòng tải lại.');
+    }
+    const nextRevision = wf.revision + 1;
+    const graphObj = {
+      workflowId: wf.id,
+      projectId: wf.project_id,
+      name: input.name ?? wf.name,
+      revision: nextRevision,
+      branchId: wf.current_branch_id ?? 'main',
+      nodes: input.graph.nodes,
+      edges: input.graph.edges,
+    };
+    const validation = validateWorkflow(graphObj as unknown as WorkflowGraph);
+    if (!validation.ok) {
+      const messages = validation.issues.map((i) => i.code).join('; ');
+      throw new HttpError(400, `Graph không hợp lệ: ${messages}`);
+    }
+    const stamp = new Date().toISOString();
+    sql.transaction(() => {
+      sql.prepare(
+        'UPDATE workflows SET name = ?, revision = ?, graph = ?, updated_at = ? WHERE id = ?'
+      ).run(input.name ?? wf.name, nextRevision, JSON.stringify(graphObj), stamp, wf.id);
+    })();
+    publishChange(project.id);
+    return c.json({
+      workflow: {
+        id: wf.id,
+        projectId: wf.project_id,
+        name: input.name ?? wf.name,
+        revision: nextRevision,
+        currentBranchId: wf.current_branch_id,
+        graph: graphObj,
+        createdBy: wf.created_by,
+        createdAt: wf.created_at,
+        updatedAt: stamp,
+      }
+    });
+  });
+
+  app.post('/api/projects/:id/assistant/tasks', async c => {
+    const actor = requireActor(c.get('actor'));
+    const project = projectFor(sql, c.req.param('id'), actor);
+    requireAISuitability(project);
+    const input = z.object({
+      conversationKind: z.enum(['personal', 'group']).default('group'),
+      brief: z.string().trim().min(1),
+      attachedAssetIds: z.array(z.string()).default([]),
+      workflowId: z.string().optional(),
+    }).parse(await c.req.json());
+
+    for (const assetId of input.attachedAssetIds) {
+      const exists = sql.prepare('SELECT 1 FROM assets WHERE id = ? AND project_id = ?').get(assetId, project.id);
+      if (!exists) throw new HttpError(400, `Ảnh đính kèm không hợp lệ hoặc không thuộc project: ${assetId}`);
+    }
+
+    const convId = randomUUID();
+    const stamp = new Date().toISOString();
+    sql.transaction(() => {
+      sql.prepare(
+        'INSERT INTO assistant_conversations(id, project_id, kind, owner_id, title, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)'
+      ).run(convId, project.id, input.conversationKind, actor.id, input.brief.slice(0, 50), stamp, stamp);
+    })();
+
+    const taskId = randomUUID();
+    const attachedAssets = input.attachedAssetIds.map(assetId => ({ assetId: assetId as any, role: 'reference' }));
+
+    const planResult = await createPlan({
+      taskId: taskId as any,
+      brief: input.brief,
+      attachedAssets,
+      projectContext: {
+        projectId: project.id as any,
+        projectName: project.name,
+        projectBrief: project.brief,
+        allowedAssetIds: input.attachedAssetIds as any,
+      },
+    });
+
+    sql.transaction(() => {
+      sql.prepare(`
+        INSERT INTO assistant_tasks(
+          id, project_id, conversation_id, workflow_id, requested_by,
+          status, mode, plan, plan_revision, attached_asset_ids,
+          iteration, provider_call_count, stop_requested, created_at, updated_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        taskId, project.id, convId, input.workflowId ?? null, actor.id,
+        'planning', 'automatic', JSON.stringify(planResult.plan), planResult.plan.revision,
+        JSON.stringify(input.attachedAssetIds), 0, 0, 0, stamp, stamp
+      );
+
+      for (const a of attachedAssets) {
+        sql.prepare(
+          'INSERT INTO assistant_task_assets(task_id, asset_id, role, created_at) VALUES(?, ?, ?, ?)'
+        ).run(taskId, a.assetId, a.role, stamp);
+      }
+
+      recordAssistantEvent(sql, taskId, project.id, {
+        kind: 'message',
+        role: 'user',
+        text: input.brief,
+      }, actor.id, stamp);
+
+      if (planResult.optionCards && planResult.optionCards.length > 0) {
+        recordAssistantEvent(sql, taskId, project.id, {
+          kind: 'options_requested',
+          cards: planResult.optionCards,
+        }, null, stamp);
+      }
+
+      recordAssistantEvent(sql, taskId, project.id, {
+        kind: 'plan_created',
+        plan: planResult.plan,
+      }, null, stamp);
+    })();
+
+    publishChange(project.id);
+    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(taskId) as any;
+    return c.json({
+      task: formatTaskRow(taskRow),
+      plan: planResult.plan,
+      optionCards: planResult.optionCards,
+    });
+  });
+
+  app.get('/api/projects/:id/assistant/tasks', c => {
+    const actor = requireActor(c.get('actor'));
+    const project = projectFor(sql, c.req.param('id'), actor);
+    requireAISuitability(project);
+    let rows: any[];
+    if (actor.role === 'lead') {
+      rows = sql.prepare('SELECT * FROM assistant_tasks WHERE project_id = ? ORDER BY updated_at DESC').all(project.id);
+    } else {
+      rows = sql.prepare(`
+        SELECT t.* FROM assistant_tasks t
+        JOIN assistant_conversations c ON c.id = t.conversation_id
+        WHERE t.project_id = ? AND (c.kind = 'group' OR t.requested_by = ?)
+        ORDER BY t.updated_at DESC
+      `).all(project.id, actor.id);
+    }
+    return c.json({ tasks: rows.map(formatTaskRow) });
+  });
+
+  app.get('/api/assistant/tasks/:id', c => {
+    const actor = requireActor(c.get('actor'));
+    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
+    if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
+    const project = projectFor(sql, taskRow.project_id, actor);
+    requireAISuitability(project);
+    const conv = sql.prepare('SELECT * FROM assistant_conversations WHERE id = ?').get(taskRow.conversation_id) as any;
+    if (conv && conv.kind === 'personal' && taskRow.requested_by !== actor.id && actor.role !== 'lead') {
+      throw new HttpError(403, 'Bạn không có quyền truy cập task cá nhân này.');
+    }
+    const events = sql.prepare('SELECT id, task_id, project_id, sequence, kind, actor_id, payload, created_at FROM assistant_events WHERE task_id = ? ORDER BY sequence ASC').all(taskRow.id) as any[];
+    const runs = sql.prepare('SELECT * FROM workflow_runs WHERE task_id = ? ORDER BY iteration ASC, created_at ASC').all(taskRow.id) as any[];
+    const previews = sql.prepare('SELECT * FROM preview_outputs WHERE task_id = ? ORDER BY created_at ASC').all(taskRow.id) as DbPreviewRow[];
+    return c.json({
+      task: formatTaskRow(taskRow),
+      plan: taskRow.plan ? JSON.parse(taskRow.plan) : null,
+      events: events.map(e => ({
+        id: e.id,
+        taskId: e.task_id,
+        projectId: e.project_id,
+        seq: e.sequence,
+        event: { kind: e.kind, ...(typeof e.payload === 'string' ? JSON.parse(e.payload || '{}') : e.payload) },
+        createdAt: e.created_at,
+      })),
+      runs: runs.map(formatRunRow),
+      previews: previews.map(formatPreviewRow),
+    });
+  });
+
+  app.post('/api/assistant/tasks/:id/plan/approve', async c => {
+    const actor = requireActor(c.get('actor'));
+    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
+    if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
+    const project = projectFor(sql, taskRow.project_id, actor);
+    requireAISuitability(project);
+    if (taskRow.requested_by !== actor.id && actor.role !== 'lead') {
+      throw new HttpError(403, 'Chỉ người tạo task hoặc Lead mới có quyền duyệt plan.');
+    }
+    const input = z.object({
+      planRevision: z.number().int().positive(),
+    }).parse(await c.req.json());
+
+    const plan = taskRow.plan ? JSON.parse(taskRow.plan) : null;
+    if (!plan) throw new HttpError(400, 'Task chưa có plan để duyệt.');
+    if (input.planRevision !== plan.revision) {
+      throw new HttpError(409, `Revision plan không khớp (hiện tại: ${plan.revision}, gửi lên: ${input.planRevision}).`);
+    }
+
+    const stamp = new Date().toISOString();
+    const runId = randomUUID();
+    const jobId = randomUUID();
+
+    sql.transaction(() => {
+      sql.prepare(`
+        UPDATE assistant_tasks
+        SET approved_plan_revision = ?,
+            approved_by = ?,
+            approved_at = ?,
+            status = 'running',
+            stop_requested = 0,
+            updated_at = ?
+        WHERE id = ?
+      `).run(input.planRevision, actor.id, stamp, stamp, taskRow.id);
+
+      recordAssistantEvent(sql, taskRow.id, taskRow.project_id, {
+        kind: 'plan_approved',
+        approval: {
+          taskId: taskRow.id as any,
+          planRevision: input.planRevision,
+          approvedBy: actor.id,
+          approvedAt: stamp,
+        },
+      }, actor.id, stamp);
+
+      const graphSnapshot = taskRow.workflow_id
+        ? (sql.prepare('SELECT graph FROM workflows WHERE id = ?').get(taskRow.workflow_id) as any)?.graph ?? '{}'
+        : '{}';
+      const parsedGraph = typeof graphSnapshot === 'string' ? JSON.parse(graphSnapshot) : graphSnapshot;
+
+      sql.prepare(`
+        INSERT INTO workflow_runs(
+          id, project_id, task_id, workflow_id, branch_id, iteration,
+          status, graph_snapshot, prompt_snapshot, requested_model,
+          created_by, created_at, updated_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        runId, taskRow.project_id, taskRow.id, taskRow.workflow_id ?? 'default-wf',
+        taskRow.branch_id ?? null, 1, 'queued', JSON.stringify(parsedGraph),
+        JSON.stringify({ goal: plan.goal, references: plan.references }),
+        plan.imageModel ?? 'ag/gemini-3.1-flash-image', actor.id, stamp, stamp
+      );
+
+      enqueueGenerationJob(sql, {
+        id: jobId,
+        projectId: taskRow.project_id,
+        taskId: taskRow.id,
+        runId,
+        nodeId: 'node-image-gen',
+        kind: 'image',
+        idempotencyKey: `init-${taskRow.id}-${runId}-iter1`,
+        payloadHash: digest(`init-${taskRow.id}-${runId}-iter1`),
+        payload: {
+          goal: plan.goal,
+          prompt: plan.goal,
+          references: plan.references ?? [],
+          imageModel: plan.imageModel,
+        },
+        requestedModel: plan.imageModel ?? 'ag/gemini-3.1-flash-image',
+      });
+    })();
+
+    publishChange(taskRow.project_id);
+    const updatedTask = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(taskRow.id) as any;
+    return c.json({
+      task: formatTaskRow(updatedTask),
+      planApproval: {
+        taskId: taskRow.id,
+        planRevision: input.planRevision,
+        approvedBy: actor.id,
+        approvedAt: stamp,
+      },
+    });
+  });
+
+  app.post('/api/assistant/tasks/:id/stop', async c => {
+    const actor = requireActor(c.get('actor'));
+    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
+    if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
+    const project = projectFor(sql, taskRow.project_id, actor);
+    requireAISuitability(project);
+    if (taskRow.requested_by !== actor.id && actor.role !== 'lead') {
+      throw new HttpError(403, 'Chỉ người tạo task hoặc Lead mới có quyền dừng task.');
+    }
+    const input = z.object({ reason: z.string().optional() }).parse(await c.req.json().catch(() => ({})));
+    requestTaskStop(sql, taskRow.id, actor.id, input.reason);
+    publishChange(taskRow.project_id);
+    const updatedTask = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(taskRow.id) as any;
+    return c.json({ task: formatTaskRow(updatedTask) });
+  });
+
+  app.post('/api/assistant/tasks/:id/resume', async c => {
+    const actor = requireActor(c.get('actor'));
+    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
+    if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
+    const project = projectFor(sql, taskRow.project_id, actor);
+    requireAISuitability(project);
+    if (taskRow.requested_by !== actor.id && actor.role !== 'lead') {
+      throw new HttpError(403, 'Chỉ người tạo task hoặc Lead mới có quyền tiếp tục task.');
+    }
+    if (taskRow.status === 'blocked') {
+      throw new HttpError(409, 'Task đang bị lỗi chặn (blocked), vui lòng kiểm tra cấu hình.');
+    }
+    const stamp = new Date().toISOString();
+    sql.transaction(() => {
+      sql.prepare(`
+        UPDATE assistant_tasks
+        SET status = 'running',
+            stop_requested = 0,
+            stop_requested_by = NULL,
+            stop_requested_at = NULL,
+            updated_at = ?
+        WHERE id = ?
+      `).run(stamp, taskRow.id);
+
+      recordAssistantEvent(sql, taskRow.id, taskRow.project_id, {
+        kind: 'resumed',
+        by: actor.id,
+      }, actor.id, stamp);
+
+      const pendingCount = (sql.prepare("SELECT COUNT(*) AS c FROM generation_jobs WHERE task_id = ? AND status IN ('pending', 'claimed')").get(taskRow.id) as any).c;
+      if (pendingCount === 0 && taskRow.approved_plan_revision) {
+        const plan = taskRow.plan ? JSON.parse(taskRow.plan) : null;
+        const runId = randomUUID();
+        sql.prepare(`
+          INSERT INTO workflow_runs(
+            id, project_id, task_id, workflow_id, branch_id, iteration,
+            status, graph_snapshot, prompt_snapshot, requested_model,
+            created_by, created_at, updated_at
+          ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          runId, taskRow.project_id, taskRow.id, taskRow.workflow_id ?? 'default-wf',
+          taskRow.branch_id ?? null, (taskRow.iteration || 0) + 1, 'queued', '{}',
+          JSON.stringify({ goal: plan?.goal }), plan?.imageModel ?? 'ag/gemini-3.1-flash-image',
+          actor.id, stamp, stamp
+        );
+        enqueueGenerationJob(sql, {
+          projectId: taskRow.project_id,
+          taskId: taskRow.id,
+          runId,
+          nodeId: 'node-image-gen',
+          kind: 'image',
+          idempotencyKey: `resume-${taskRow.id}-${runId}`,
+          payloadHash: digest(`resume-${taskRow.id}-${runId}`),
+          payload: { goal: plan?.goal, references: plan?.references ?? [] },
+          requestedModel: plan?.imageModel ?? 'ag/gemini-3.1-flash-image',
+        });
+      }
+    })();
+    publishChange(taskRow.project_id);
+    const updatedTask = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(taskRow.id) as any;
+    return c.json({ task: formatTaskRow(updatedTask) });
+  });
+
+  app.get('/api/assistant/tasks/:id/previews', c => {
+    const actor = requireActor(c.get('actor'));
+    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
+    if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
+    const project = projectFor(sql, taskRow.project_id, actor);
+    requireAISuitability(project);
+    const rows = sql.prepare('SELECT * FROM preview_outputs WHERE task_id = ? ORDER BY created_at ASC').all(taskRow.id) as DbPreviewRow[];
+    return c.json({ previews: rows.map(formatPreviewRow) });
+  });
+
+  app.post('/api/projects/:id/previews/:previewId/save', async c => {
+    const actor = requireActor(c.get('actor'));
+    const project = projectFor(sql, c.req.param('id'), actor);
+    requireAISuitability(project);
+    requireCapability(project, 'add');
+
+    const preview = sql.prepare('SELECT * FROM preview_outputs WHERE id = ? AND project_id = ?').get(c.req.param('previewId'), project.id) as any;
+    if (!preview) throw new HttpError(404, 'Không tìm thấy preview trong project này.');
+    if (preview.saved_asset_id) {
+      throw new HttpError(409, 'Preview này đã được lưu vào moodboard.');
+    }
+
+    const input = z.object({
+      placeOnBoard: z.boolean().default(true),
+    }).parse(await c.req.json().catch(() => ({ placeOnBoard: true })));
+
+    const stamp = new Date().toISOString();
+    const assetId = randomUUID();
+    let boardItemId: string | null = null;
+
+    sql.transaction(() => {
+      sql.prepare(`
+        INSERT INTO assets(id, project_id, media_hash, name, status, uploader_id, width, height, created_at, updated_at)
+        VALUES(?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?)
+      `).run(assetId, project.id, preview.media_hash, `AI Generated Preview ${preview.id.slice(0, 8)}`, actor.id, preview.width || 1024, preview.height || 1024, stamp, stamp);
+
+      sql.prepare(`
+        INSERT INTO asset_variants(id, asset_id, variant, path, byte_size, width, height, created_at)
+        VALUES(?, ?, 'original', ?, ?, ?, ?, ?)
+      `).run(randomUUID(), assetId, preview.path, preview.byte_size, preview.width, preview.height, stamp);
+
+      if (input.placeOnBoard) {
+        boardItemId = randomUUID();
+        const pw = preview.width || 1024;
+        const ph = preview.height || 1024;
+        const height = (320 * ph) / pw;
+        const origin = freePlacement(sql, project.id, 320, height);
+        sql.prepare(`
+          INSERT INTO board_items(id, project_id, asset_id, x, y, width, height, created_at, updated_at)
+          VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(boardItemId, project.id, assetId, origin.x, origin.y, 320, height, stamp, stamp);
+      }
+
+      sql.prepare(`
+        UPDATE preview_outputs
+        SET saved_asset_id = ?, saved_by = ?, saved_at = ?, selected = 1
+        WHERE id = ?
+      `).run(assetId, actor.id, stamp, preview.id);
+
+      sql.prepare(`
+        INSERT INTO asset_lineage(
+          asset_id, project_id, preview_id, task_id, run_id, workflow_id,
+          branch_id, workflow_revision, node_id, parameters, created_by, created_at
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        assetId, project.id, preview.id, preview.task_id, preview.run_id, preview.workflow_id,
+        preview.branch_id, 1, preview.node_id, JSON.stringify({ model: preview.model }), actor.id, stamp
+      );
+
+      recordAssistantEvent(sql, preview.task_id, project.id, {
+        kind: 'preview_saved',
+        previewId: preview.id,
+        assetId: assetId as unknown as AssetId,
+      }, actor.id, stamp);
+
+      sql.prepare('UPDATE projects SET revision = revision + 1, updated_at = ? WHERE id = ?').run(stamp, project.id);
+    })();
+
+    publishChange(project.id);
+
+    return c.json({
+      assetId: assetId as unknown as AssetId,
+      boardItemId,
+      lineage: {
+        assetId: assetId as unknown as AssetId,
+        previewId: preview.id,
+        taskId: preview.task_id as unknown as TaskId,
+        runId: preview.run_id as unknown as RunId,
+        workflowId: preview.workflow_id as unknown as WorkflowId,
+        graphRevision: 1,
+        nodeId: preview.node_id as unknown as NodeId,
+        parameters: { model: preview.model },
+        createdAt: stamp,
+      },
+    });
+  });
+
+  interface DbTaskRow {
+    id: string;
+    project_id: string;
+    conversation_id: string;
+    workflow_id: string | null;
+    branch_id: string | null;
+    requested_by: string;
+    status: string;
+    mode: string;
+    plan: string | null;
+    plan_revision: number;
+    approved_plan_revision: number | null;
+    approved_by: string | null;
+    approved_at: string | null;
+    attached_asset_ids: string;
+    iteration: number;
+    provider_call_count: number;
+    stop_requested: number;
+    stop_requested_by: string | null;
+    stop_requested_at: string | null;
+    error: string | null;
+    created_at: string;
+    updated_at: string;
+    started_at: string | null;
+    ended_at: string | null;
+  }
+
+  interface DbRunRow {
+    id: string;
+    project_id: string;
+    task_id: string | null;
+    workflow_id: string;
+    branch_id: string | null;
+    iteration: number;
+    status: string;
+    graph_snapshot: string;
+    prompt_snapshot: string;
+    requested_model: string | null;
+    returned_model: string | null;
+    error: string | null;
+    created_by: string;
+    created_at: string;
+    updated_at: string;
+    started_at: string | null;
+    finished_at: string | null;
+  }
+
+  interface DbPreviewRow {
+    id: string;
+    project_id: string;
+    task_id: string;
+    run_id: string;
+    job_id: string | null;
+    workflow_id: string;
+    branch_id: string | null;
+    node_id: string;
+    mime_type: string;
+    width: number;
+    height: number;
+    media_hash: string;
+    input_asset_ids: string;
+    selected: number;
+    saved_asset_id: string | null;
+    created_at: string;
+  }
+
+  function formatTaskRow(row: DbTaskRow) {
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      conversationId: row.conversation_id,
+      workflowId: row.workflow_id,
+      branchId: row.branch_id,
+      requestedBy: row.requested_by,
+      status: row.status,
+      mode: row.mode,
+      plan: row.plan ? (typeof row.plan === 'string' ? JSON.parse(row.plan) : row.plan) : null,
+      planRevision: row.plan_revision,
+      approvedPlanRevision: row.approved_plan_revision,
+      approvedBy: row.approved_by,
+      approvedAt: row.approved_at,
+      attachedAssetIds: typeof row.attached_asset_ids === 'string' ? JSON.parse(row.attached_asset_ids || '[]') : row.attached_asset_ids,
+      iteration: row.iteration,
+      providerCallCount: row.provider_call_count,
+      stopRequested: Boolean(row.stop_requested),
+      stopRequestedBy: row.stop_requested_by,
+      stopRequestedAt: row.stop_requested_at,
+      error: row.error,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+    };
+  }
+
+  function formatRunRow(row: DbRunRow) {
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      taskId: row.task_id,
+      workflowId: row.workflow_id,
+      branchId: row.branch_id,
+      iteration: row.iteration,
+      status: row.status,
+      graphSnapshot: typeof row.graph_snapshot === 'string' ? JSON.parse(row.graph_snapshot) : row.graph_snapshot,
+      promptSnapshot: typeof row.prompt_snapshot === 'string' ? JSON.parse(row.prompt_snapshot || '{}') : row.prompt_snapshot,
+      requestedModel: row.requested_model,
+      returnedModel: row.returned_model,
+      error: row.error,
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      startedAt: row.started_at,
+      finishedAt: row.finished_at,
+    };
+  }
+
+  function formatPreviewRow(row: DbPreviewRow) {
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      taskId: row.task_id,
+      runId: row.run_id,
+      jobId: row.job_id,
+      workflowId: row.workflow_id,
+      branchId: row.branch_id,
+      nodeId: row.node_id,
+      mime: row.mime_type,
+      width: row.width,
+      height: row.height,
+      contentHash: row.media_hash,
+      inputAssetIds: typeof row.input_asset_ids === 'string' ? JSON.parse(row.input_asset_ids || '[]') : (row.input_asset_ids || []),
+      selected: Boolean(row.selected),
+      savedAssetId: row.saved_asset_id,
+      createdAt: row.created_at,
+    };
+  }
+
+  let workerHandle: WorkerHandle | null = null;
+  if (options.startWorkerLoop) {
+    try {
+      workerHandle = startWorker({ db: sql, mediaRoot });
+    } catch (err) {
+      console.error('[Worker] Failed to start background worker:', err);
+    }
+  }
+  const serverApp = app as unknown as Hono<AppEnv> & { workerHandle: WorkerHandle | null; close: () => Promise<void> };
+  serverApp.workerHandle = workerHandle;
+  serverApp.close = async () => { if (workerHandle) await stopWorker(workerHandle); };
+  return serverApp;
 }
 export function createDatabase(path = process.env.DATABASE_PATH ?? 'data/archiver.sqlite') { if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true }); return openDatabase(path); }
