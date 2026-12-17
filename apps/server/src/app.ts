@@ -16,11 +16,12 @@ import { cacheUrl, hydrateAsset, maxBytes, openMedia, saveUrl, type ThumbnailSiz
 import { thumbnailBatch, thumbnailRequest } from './thumbnails.js';
 import { limitConcurrency } from './concurrency.js';
 import { issueRealtimeTicket } from './realtime.js';
-import { validateWorkflow } from './workflow/graph.js';
+import { graphInput, validateWorkflow } from './workflow/graph.js';
+import { nodeRegistry } from './workflow/registry.js';
 import { enqueueGenerationJob, requestTaskStop, recordAssistantEvent } from './workflow/queue.js';
 import { startWorker, stopWorker, type WorkerHandle } from './workflow/worker.js';
-import { createPlan } from './assistant/planner.js';
-import type { WorkflowGraph, WorkflowNode, WorkflowEdge, AssetId, TaskId, RunId, WorkflowId, BranchId, NodeId, EdgeId, ProjectId } from '@archiver/contracts';
+import { createPlan, optionCardSchema } from './assistant/planner.js';
+import type { WorkflowGraph, WorkflowNode, WorkflowEdge, AssetId, TaskId, RunId, WorkflowId, BranchId, NodeId, EdgeId, ProjectId, AssistantPlan, OptionCard, OptionChoice, GraphValidationIssue } from '@archiver/contracts';
 
 type AppEnv = { Variables: { actor: Actor | null } };
 export interface AppOptions { mediaRoot?: string; cacheRemote?: boolean; allowBootstrap?: boolean; startWorkerLoop?: boolean; autoDevLogin?: boolean }
@@ -275,6 +276,92 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     if (project.role === 'client') throw new HttpError(403, 'Client không có quyền sử dụng AI Studio.');
     if (project.status === 'archived') throw new HttpError(409, 'Campaign đã lưu trữ, chỉ có thể xem.');
   }
+  function requireAIRead(project: ProjectRow) {
+    if (project.role === 'client') throw new HttpError(403, 'Client không có quyền sử dụng AI Studio.');
+  }
+  const stagedCards = z.object({ cards: z.array(optionCardSchema) });
+  const storedGraph = z.looseObject({ nodes: z.array(z.unknown()).default([]), edges: z.array(z.unknown()).default([]) });
+  function pendingOptionCards(taskId: string): OptionCard[] {
+    const rows = sql.prepare("SELECT kind, payload FROM assistant_events WHERE task_id = ? AND kind IN ('options_requested', 'options_answered') ORDER BY sequence ASC").all(taskId) as Array<{ kind: string; payload: string }>;
+    let cards: OptionCard[] = [];
+    for (const row of rows) {
+      if (row.kind === 'options_answered') { cards = []; continue; }
+      try {
+        const parsed = stagedCards.safeParse(JSON.parse(row.payload));
+        cards = parsed.success ? parsed.data.cards : [];
+      } catch {
+        cards = [];
+      }
+    }
+    return cards;
+  }
+  function parseGraph(text: string | null | undefined) {
+    let value: unknown = {};
+    try { value = JSON.parse(text || '{}'); } catch { value = {}; }
+    const parsed = storedGraph.safeParse(value);
+    return parsed.success ? parsed.data : storedGraph.parse({});
+  }
+  function graphIssues(issues: GraphValidationIssue[]) {
+    return issues.map(issue => {
+      const { code, ...rest } = issue;
+      const detail = Object.values(rest).map(String).join(',');
+      return detail ? `${code}(${detail})` : code;
+    }).join('; ');
+  }
+  function assertValidGraph(graph: unknown) {
+    const typed = graph as WorkflowGraph;
+    const validation = validateWorkflow(typed);
+    if (!validation.ok) throw new HttpError(400, `Graph không hợp lệ: ${graphIssues(validation.issues)}`);
+  }
+  function assertGraphAssets(projectId: string, nodes: z.infer<typeof graphInput>['nodes']) {
+    const assetInProject = sql.prepare('SELECT 1 FROM assets WHERE id = ? AND project_id = ?');
+    for (const node of nodes) {
+      if (node.type !== 'ReferenceImage') continue;
+      const assetId = node.widgetValues.assetId;
+      if (assetId === undefined || assetId === null || assetId === '') continue;
+      if (typeof assetId !== 'string' || !assetInProject.get(assetId, projectId)) {
+        throw new HttpError(400, `Ảnh tham chiếu không thuộc campaign: ${node.id}`);
+      }
+    }
+  }
+  function formatWorkflowRow(row: DbWorkflowRow) {
+    return {
+      id: row.id,
+      projectId: row.project_id,
+      name: row.name,
+      revision: row.revision,
+      currentBranchId: row.current_branch_id,
+      graph: parseGraph(row.graph),
+      createdBy: row.created_by,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+  function formatBranchRow(row: DbBranchRow) {
+    return {
+      id: row.id,
+      workflowId: row.workflow_id,
+      name: row.name,
+      parentBranchId: row.parent_branch_id,
+      sourceNodeId: row.source_node_id,
+      baseRevision: row.base_revision,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+  function workflowFor(id: string, actor: Actor, write: boolean) {
+    const wf = sql.prepare('SELECT * FROM workflows WHERE id = ?').get(id) as DbWorkflowRow | undefined;
+    if (!wf) throw new HttpError(404, 'Không tìm thấy workflow.');
+    let project: ProjectRow;
+    try {
+      project = projectFor(sql, wf.project_id, actor);
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 403) throw new HttpError(404, 'Không tìm thấy workflow.');
+      throw error;
+    }
+    if (write) requireAISuitability(project); else requireAIRead(project);
+    return { wf, project };
+  }
   function createDefaultGraph(
     projectId: string,
     workflowId: string,
@@ -401,49 +488,38 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     return { id, branchId, graph: defaultGraph };
   }
 
+  app.get('/api/workflow-node-definitions', c => {
+    const actor = requireActor(c.get('actor'));
+    if (actor.guest || actor.role === 'client') throw new HttpError(403, 'Client không có quyền sử dụng AI Studio.');
+    return c.json({ definitions: nodeRegistry.getAll() });
+  });
+
   app.get('/api/projects/:id/workflows', c => {
     const actor = requireActor(c.get('actor'));
     const project = projectFor(sql, c.req.param('id'), actor);
-    requireAISuitability(project);
-    const rows = sql.prepare(
-      'SELECT id, project_id, name, revision, current_branch_id, graph, created_by, created_at, updated_at FROM workflows WHERE project_id = ? ORDER BY updated_at DESC'
-    ).all(project.id) as Array<{
-      id: string; project_id: string; name: string; revision: number; current_branch_id: string | null;
-      graph: string; created_by: string; created_at: string; updated_at: string;
-    }>;
-    const workflows = rows.map(r => ({
-      id: r.id,
-      projectId: r.project_id,
-      name: r.name,
-      revision: r.revision,
-      currentBranchId: r.current_branch_id,
-      graph: typeof r.graph === 'string' ? JSON.parse(r.graph || '{}') : r.graph,
-      createdBy: r.created_by,
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-    }));
-    return c.json({ workflows });
+    requireAIRead(project);
+    const rows = sql.prepare('SELECT * FROM workflows WHERE project_id = ? ORDER BY updated_at DESC').all(project.id) as DbWorkflowRow[];
+    return c.json({ workflows: rows.map(formatWorkflowRow) });
   });
 
   app.post('/api/projects/:id/workflows', async c => {
     const actor = requireActor(c.get('actor'));
-    const project = projectFor(sql, c.req.param('id'), actor);
-    requireAISuitability(project);
     const input = z.object({
       name: z.string().trim().min(1).max(120),
-      graph: z.any().optional(),
+      graph: graphInput.optional(),
     }).parse(await c.req.json());
+    const project = projectFor(sql, c.req.param('id'), actor);
+    requireAISuitability(project);
     const id = randomUUID();
     const branchId = randomUUID();
     const stamp = new Date().toISOString();
-    const initialGraph = input.graph ?? {
-      id,
-      projectId: project.id,
-      name: input.name,
-      nodes: [],
-      edges: [],
-      revision: 1,
-    };
+    const initialGraph = input.graph
+      ? { workflowId: id, projectId: project.id, name: input.name, revision: 1, branchId, nodes: input.graph.nodes, edges: input.graph.edges }
+      : { ...createDefaultGraph(project.id, id, branchId), name: input.name };
+    if (input.graph) {
+      assertGraphAssets(project.id, input.graph.nodes);
+      assertValidGraph(initialGraph);
+    }
     sql.transaction(() => {
       sql.prepare(
         'INSERT INTO workflows(id, project_id, name, revision, current_branch_id, graph, created_by, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -453,62 +529,23 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
       ).run(branchId, id, project.id, 'main', 1, JSON.stringify(initialGraph), actor.id, stamp, stamp);
     })();
     publishChange(project.id);
-    return c.json({
-      workflow: {
-        id,
-        projectId: project.id,
-        name: input.name,
-        revision: 1,
-        currentBranchId: branchId,
-        graph: initialGraph,
-        createdBy: actor.id,
-        createdAt: stamp,
-        updatedAt: stamp,
-      }
-    });
+    return c.json({ workflow: formatWorkflowRow(sql.prepare('SELECT * FROM workflows WHERE id = ?').get(id) as DbWorkflowRow) });
   });
 
   app.get('/api/workflows/:id', c => {
     const actor = requireActor(c.get('actor'));
-    const wf = sql.prepare('SELECT * FROM workflows WHERE id = ?').get(c.req.param('id')) as {
-      id: string; project_id: string; name: string; revision: number; current_branch_id: string | null;
-      graph: string; created_by: string; created_at: string; updated_at: string;
-    } | undefined;
-    if (!wf) throw new HttpError(404, 'Không tìm thấy workflow.');
-    const project = projectFor(sql, wf.project_id, actor);
-    requireAISuitability(project);
-    return c.json({
-      workflow: {
-        id: wf.id,
-        projectId: wf.project_id,
-        name: wf.name,
-        revision: wf.revision,
-        currentBranchId: wf.current_branch_id,
-        graph: typeof wf.graph === 'string' ? JSON.parse(wf.graph || '{}') : wf.graph,
-        createdBy: wf.created_by,
-        createdAt: wf.created_at,
-        updatedAt: wf.updated_at,
-      }
-    });
+    const { wf } = workflowFor(c.req.param('id'), actor, false);
+    return c.json({ workflow: formatWorkflowRow(wf) });
   });
 
   app.put('/api/workflows/:id', async c => {
     const actor = requireActor(c.get('actor'));
-    const wf = sql.prepare('SELECT * FROM workflows WHERE id = ?').get(c.req.param('id')) as {
-      id: string; project_id: string; name: string; revision: number; current_branch_id: string | null;
-      graph: string; created_by: string; created_at: string; updated_at: string;
-    } | undefined;
-    if (!wf) throw new HttpError(404, 'Không tìm thấy workflow.');
-    const project = projectFor(sql, wf.project_id, actor);
-    requireAISuitability(project);
     const input = z.object({
       name: z.string().trim().min(1).max(120).optional(),
       baseRevision: z.number().int(),
-      graph: z.object({
-        nodes: z.array(z.any()),
-        edges: z.array(z.any()),
-      }),
+      graph: graphInput,
     }).parse(await c.req.json());
+    const { wf, project } = workflowFor(c.req.param('id'), actor, true);
     if (input.baseRevision !== wf.revision) {
       throw new HttpError(409, 'Workflow đã bị thay đổi bởi người khác. Vui lòng tải lại.');
     }
@@ -522,31 +559,81 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
       nodes: input.graph.nodes,
       edges: input.graph.edges,
     };
-    const validation = validateWorkflow(graphObj as unknown as WorkflowGraph);
-    if (!validation.ok) {
-      const messages = validation.issues.map((i) => i.code).join('; ');
-      throw new HttpError(400, `Graph không hợp lệ: ${messages}`);
-    }
+    assertGraphAssets(project.id, input.graph.nodes);
+    assertValidGraph(graphObj);
     const stamp = new Date().toISOString();
     sql.transaction(() => {
-      sql.prepare(
-        'UPDATE workflows SET name = ?, revision = ?, graph = ?, updated_at = ? WHERE id = ?'
-      ).run(input.name ?? wf.name, nextRevision, JSON.stringify(graphObj), stamp, wf.id);
+      const updated = sql.prepare(
+        'UPDATE workflows SET name = ?, revision = ?, graph = ?, updated_at = ? WHERE id = ? AND revision = ?'
+      ).run(input.name ?? wf.name, nextRevision, JSON.stringify(graphObj), stamp, wf.id, input.baseRevision);
+      if (updated.changes !== 1) throw new HttpError(409, 'Workflow đã bị thay đổi bởi người khác. Vui lòng tải lại.');
+      if (wf.current_branch_id) {
+        sql.prepare('UPDATE workflow_branches SET graph = ?, updated_at = ? WHERE id = ? AND workflow_id = ?')
+          .run(JSON.stringify(graphObj), stamp, wf.current_branch_id, wf.id);
+      }
     })();
     publishChange(project.id);
-    return c.json({
-      workflow: {
-        id: wf.id,
-        projectId: wf.project_id,
-        name: input.name ?? wf.name,
-        revision: nextRevision,
-        currentBranchId: wf.current_branch_id,
-        graph: graphObj,
-        createdBy: wf.created_by,
-        createdAt: wf.created_at,
-        updatedAt: stamp,
+    return c.json({ workflow: formatWorkflowRow(sql.prepare('SELECT * FROM workflows WHERE id = ?').get(wf.id) as DbWorkflowRow) });
+  });
+
+  app.get('/api/workflows/:id/branches', c => {
+    const actor = requireActor(c.get('actor'));
+    const { wf } = workflowFor(c.req.param('id'), actor, false);
+    const rows = sql.prepare('SELECT * FROM workflow_branches WHERE workflow_id = ? ORDER BY created_at ASC, rowid ASC').all(wf.id) as DbBranchRow[];
+    return c.json({ branches: rows.map(formatBranchRow), currentBranchId: wf.current_branch_id });
+  });
+
+  app.post('/api/workflows/:id/branches', async c => {
+    const actor = requireActor(c.get('actor'));
+    const input = z.object({
+      name: z.string().trim().min(1).max(120),
+      sourceNodeId: z.string().min(1).max(200).optional(),
+      baseRevision: z.number().int(),
+    }).parse(await c.req.json());
+    const { wf, project } = workflowFor(c.req.param('id'), actor, true);
+    if (input.baseRevision !== wf.revision) {
+      throw new HttpError(409, 'Workflow đã bị thay đổi bởi người khác. Vui lòng tải lại.');
+    }
+    const graph = parseGraph(wf.graph);
+    if (input.sourceNodeId && !graph.nodes.some(node => typeof node === 'object' && node !== null && 'id' in node && node.id === input.sourceNodeId)) {
+      throw new HttpError(400, 'Node nguồn không thuộc workflow.');
+    }
+    if (sql.prepare('SELECT 1 FROM workflow_branches WHERE workflow_id = ? AND lower(name) = lower(?)').get(wf.id, input.name)) {
+      throw new HttpError(409, 'Tên nhánh đã tồn tại.');
+    }
+    const branchId = randomUUID();
+    const stamp = new Date().toISOString();
+    sql.prepare(
+      'INSERT INTO workflow_branches(id, workflow_id, project_id, name, parent_branch_id, source_node_id, base_revision, graph, created_by, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(branchId, wf.id, wf.project_id, input.name, wf.current_branch_id, input.sourceNodeId ?? null, wf.revision, JSON.stringify({ ...graph, branchId }), actor.id, stamp, stamp);
+    publishChange(project.id);
+    return c.json({ branch: formatBranchRow(sql.prepare('SELECT * FROM workflow_branches WHERE id = ?').get(branchId) as DbBranchRow) });
+  });
+
+  app.post('/api/workflows/:id/branches/:branchId/switch', async c => {
+    const actor = requireActor(c.get('actor'));
+    const input = z.object({ baseRevision: z.number().int() }).parse(await c.req.json());
+    const { wf, project } = workflowFor(c.req.param('id'), actor, true);
+    if (input.baseRevision !== wf.revision) {
+      throw new HttpError(409, 'Workflow đã bị thay đổi bởi người khác. Vui lòng tải lại.');
+    }
+    const target = sql.prepare('SELECT * FROM workflow_branches WHERE id = ? AND workflow_id = ?').get(c.req.param('branchId'), wf.id) as DbBranchRow | undefined;
+    if (!target) throw new HttpError(404, 'Không tìm thấy nhánh.');
+    if (target.id === wf.current_branch_id) return c.json({ workflow: formatWorkflowRow(wf) });
+    const stamp = new Date().toISOString();
+    const nextRevision = wf.revision + 1;
+    const graphObj = { ...parseGraph(target.graph), workflowId: wf.id, projectId: wf.project_id, name: wf.name, revision: nextRevision, branchId: target.id };
+    sql.transaction(() => {
+      const updated = sql.prepare('UPDATE workflows SET current_branch_id = ?, revision = ?, graph = ?, updated_at = ? WHERE id = ? AND revision = ?')
+        .run(target.id, nextRevision, JSON.stringify(graphObj), stamp, wf.id, input.baseRevision);
+      if (updated.changes !== 1) throw new HttpError(409, 'Workflow đã bị thay đổi bởi người khác. Vui lòng tải lại.');
+      if (wf.current_branch_id) {
+        sql.prepare('UPDATE workflow_branches SET graph = ?, updated_at = ? WHERE id = ? AND workflow_id = ?')
+          .run(JSON.stringify({ ...parseGraph(wf.graph), branchId: wf.current_branch_id }), stamp, wf.current_branch_id, wf.id);
       }
-    });
+    })();
+    publishChange(project.id);
+    return c.json({ workflow: formatWorkflowRow(sql.prepare('SELECT * FROM workflows WHERE id = ?').get(wf.id) as DbWorkflowRow) });
   });
 
   app.post('/api/projects/:id/assistant/tasks', async c => {
@@ -650,9 +737,9 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
   app.get('/api/projects/:id/assistant/tasks', c => {
     const actor = requireActor(c.get('actor'));
     const project = projectFor(sql, c.req.param('id'), actor);
-    requireAISuitability(project);
+    requireAIRead(project);
     let rows: any[];
-    if (actor.role === 'lead') {
+    if (project.role === 'lead') {
       rows = sql.prepare('SELECT * FROM assistant_tasks WHERE project_id = ? ORDER BY updated_at DESC').all(project.id);
     } else {
       rows = sql.prepare(`
@@ -670,9 +757,9 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
     if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
     const project = projectFor(sql, taskRow.project_id, actor);
-    requireAISuitability(project);
+    requireAIRead(project);
     const conv = sql.prepare('SELECT * FROM assistant_conversations WHERE id = ?').get(taskRow.conversation_id) as any;
-    if (conv && conv.kind === 'personal' && taskRow.requested_by !== actor.id && actor.role !== 'lead') {
+    if (conv && conv.kind === 'personal' && taskRow.requested_by !== actor.id && project.role !== 'lead') {
       throw new HttpError(403, 'Bạn không có quyền truy cập task cá nhân này.');
     }
     const events = sql.prepare('SELECT id, task_id, project_id, sequence, kind, actor_id, payload, created_at FROM assistant_events WHERE task_id = ? ORDER BY sequence ASC').all(taskRow.id) as any[];
@@ -696,21 +783,30 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
 
   app.post('/api/assistant/tasks/:id/plan/approve', async c => {
     const actor = requireActor(c.get('actor'));
-    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
-    if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
-    const project = projectFor(sql, taskRow.project_id, actor);
-    requireAISuitability(project);
-    if (taskRow.requested_by !== actor.id && actor.role !== 'lead') {
-      throw new HttpError(403, 'Chỉ người tạo task hoặc Lead mới có quyền duyệt plan.');
-    }
     const input = z.object({
       planRevision: z.number().int().positive(),
     }).parse(await c.req.json());
+    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as DbTaskRow | undefined;
+    if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
+    const project = projectFor(sql, taskRow.project_id, actor);
+    requireAISuitability(project);
+    if (taskRow.requested_by !== actor.id && project.role !== 'lead') {
+      throw new HttpError(403, 'Chỉ người tạo task hoặc Lead mới có quyền duyệt plan.');
+    }
 
     const plan = taskRow.plan ? JSON.parse(taskRow.plan) : null;
     if (!plan) throw new HttpError(400, 'Task chưa có plan để duyệt.');
     if (input.planRevision !== plan.revision) {
       throw new HttpError(409, `Revision plan không khớp (hiện tại: ${plan.revision}, gửi lên: ${input.planRevision}).`);
+    }
+    if (taskRow.approved_plan_revision !== null || !['queued', 'planning', 'awaiting_approval'].includes(taskRow.status)) {
+      throw new HttpError(409, 'Task không còn ở giai đoạn duyệt plan.');
+    }
+    if (taskRow.plan_revision !== plan.revision) {
+      throw new HttpError(409, 'Revision plan không khớp.');
+    }
+    if (pendingOptionCards(taskRow.id).length > 0) {
+      throw new HttpError(409, 'Cần trả lời các câu hỏi đang chờ trước khi duyệt plan.');
     }
 
     const stamp = new Date().toISOString();
@@ -718,7 +814,7 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     const jobId = randomUUID();
 
     sql.transaction(() => {
-      sql.prepare(`
+      const approvalUpdate = sql.prepare(`
         UPDATE assistant_tasks
         SET approved_plan_revision = ?,
             approved_by = ?,
@@ -726,8 +822,11 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
             status = 'running',
             stop_requested = 0,
             updated_at = ?
-        WHERE id = ?
-      `).run(input.planRevision, actor.id, stamp, stamp, taskRow.id);
+        WHERE id = ? AND plan_revision = ? AND approved_plan_revision IS NULL
+      `).run(input.planRevision, actor.id, stamp, stamp, taskRow.id, input.planRevision);
+      if (approvalUpdate.changes !== 1) {
+        throw new HttpError(409, 'Task đã được thay đổi. Tải lại rồi thử lại.');
+      }
 
       recordAssistantEvent(sql, taskRow.id, taskRow.project_id, {
         kind: 'plan_approved',
@@ -747,8 +846,11 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
         const wfRow = sql.prepare('SELECT id, current_branch_id, graph FROM workflows WHERE id = ?').get(workflowId) as { id: string; current_branch_id: string | null; graph: string } | undefined;
         if (wfRow) {
           branchId = branchId ?? wfRow.current_branch_id;
+          const branchRow = branchId && branchId !== wfRow.current_branch_id
+            ? sql.prepare('SELECT graph FROM workflow_branches WHERE id = ? AND workflow_id = ?').get(branchId, wfRow.id) as { graph: string } | undefined
+            : undefined;
           try {
-            graphSnapshot = JSON.parse(wfRow.graph) as WorkflowGraph;
+            graphSnapshot = JSON.parse(branchRow?.graph ?? wfRow.graph) as WorkflowGraph;
           } catch {
             graphSnapshot = null;
           }
@@ -836,13 +938,95 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     });
   });
 
+  app.post('/api/assistant/tasks/:id/answers', async c => {
+    const actor = requireActor(c.get('actor'));
+    const input = z.object({
+      planRevision: z.number().int().positive(),
+      answers: z.array(z.object({
+        cardId: z.string().min(1).max(200),
+        choiceIds: z.array(z.string().min(1).max(200)).min(1).max(50),
+        freeText: z.string().max(2000).optional(),
+      })).min(1).max(50),
+    }).parse(await c.req.json());
+    const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as DbTaskRow | undefined;
+    if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
+    const project = projectFor(sql, taskRow.project_id, actor);
+    requireAISuitability(project);
+    if (taskRow.requested_by !== actor.id && project.role !== 'lead') {
+      throw new HttpError(403, 'Chỉ người tạo task hoặc Lead mới có quyền trả lời câu hỏi.');
+    }
+    if (taskRow.approved_plan_revision !== null || !['queued', 'planning', 'awaiting_approval'].includes(taskRow.status)) {
+      throw new HttpError(409, 'Task không còn ở giai đoạn trả lời câu hỏi.');
+    }
+    const plan = taskRow.plan ? JSON.parse(taskRow.plan) as AssistantPlan : null;
+    if (!plan) throw new HttpError(400, 'Task chưa có plan để cập nhật.');
+    if (input.planRevision !== plan.revision || taskRow.plan_revision !== plan.revision) {
+      throw new HttpError(409, `Revision plan không khớp (hiện tại: ${plan.revision}, gửi lên: ${input.planRevision}).`);
+    }
+    const cards = pendingOptionCards(taskRow.id);
+    if (cards.length === 0) throw new HttpError(409, 'Không có câu hỏi nào đang chờ trả lời.');
+    const byCard = new Map<string, (typeof input.answers)[number]>();
+    for (const answer of input.answers) {
+      if (!cards.some(card => card.id === answer.cardId)) throw new HttpError(400, `Câu hỏi không đang chờ trả lời: ${answer.cardId}`);
+      if (byCard.has(answer.cardId)) throw new HttpError(400, `Câu hỏi bị trả lời nhiều lần: ${answer.cardId}`);
+      byCard.set(answer.cardId, answer);
+    }
+    if (byCard.size !== cards.length) throw new HttpError(400, 'Cần trả lời tất cả câu hỏi đang chờ.');
+    const recorded: Record<string, string[]> = {};
+    const freeTexts: Record<string, string> = {};
+    const summary: string[] = [];
+    const criteria: string[] = [];
+    for (const card of cards) {
+      const answer = byCard.get(card.id)!;
+      if (new Set(answer.choiceIds).size !== answer.choiceIds.length) throw new HttpError(400, `Lựa chọn bị trùng: ${card.id}`);
+      const chosen: OptionChoice[] = [];
+      for (const choiceId of answer.choiceIds) {
+        const choice = card.choices.find(value => value.id === choiceId);
+        if (!choice) throw new HttpError(400, `Lựa chọn không hợp lệ: ${choiceId}`);
+        chosen.push(choice);
+      }
+      if (!card.multiple && chosen.length !== 1) throw new HttpError(400, `Câu hỏi chỉ nhận một lựa chọn: ${card.id}`);
+      const typed = (answer.freeText ?? '').replace(/\s+/g, ' ').trim();
+      const usesFreeText = chosen.some(choice => choice.freeText);
+      if (usesFreeText && !typed) throw new HttpError(400, `Cần nhập nội dung tự mô tả: ${card.id}`);
+      if (!usesFreeText && typed) throw new HttpError(400, `Câu hỏi không có lựa chọn tự mô tả: ${card.id}`);
+      const labels = chosen.map(choice => choice.freeText ? typed : choice.label);
+      recorded[card.id] = answer.choiceIds;
+      if (typed) freeTexts[card.id] = typed;
+      summary.push(...labels);
+      criteria.push(`Phản ánh câu trả lời: ${card.question} ${labels.join(', ')}`);
+    }
+    const stamp = new Date().toISOString();
+    const nextPlan: AssistantPlan = {
+      ...plan,
+      revision: plan.revision + 1,
+      goal: `${plan.goal} (${summary.join(', ')})`,
+      evaluationCriteria: [...new Set([...plan.evaluationCriteria, ...criteria])],
+      createdAt: stamp,
+    };
+    sql.transaction(() => {
+      const updated = sql.prepare("UPDATE assistant_tasks SET plan = ?, plan_revision = ?, updated_at = ? WHERE id = ? AND plan_revision = ? AND approved_plan_revision IS NULL AND status IN ('queued', 'planning', 'awaiting_approval')")
+        .run(JSON.stringify(nextPlan), nextPlan.revision, stamp, taskRow.id, input.planRevision);
+      if (updated.changes !== 1) throw new HttpError(409, 'Task đã được thay đổi. Tải lại rồi thử lại.');
+      recordAssistantEvent(sql, taskRow.id, taskRow.project_id, {
+        kind: 'options_answered',
+        answers: recorded,
+        ...(Object.keys(freeTexts).length ? { freeText: freeTexts } : {}),
+      }, actor.id, stamp);
+      recordAssistantEvent(sql, taskRow.id, taskRow.project_id, { kind: 'plan_created', plan: nextPlan }, actor.id, stamp);
+    })();
+    publishChange(taskRow.project_id);
+    const updatedTask = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(taskRow.id) as DbTaskRow;
+    return c.json({ task: formatTaskRow(updatedTask), plan: nextPlan });
+  });
+
   app.post('/api/assistant/tasks/:id/stop', async c => {
     const actor = requireActor(c.get('actor'));
     const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
     if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
     const project = projectFor(sql, taskRow.project_id, actor);
     requireAISuitability(project);
-    if (taskRow.requested_by !== actor.id && actor.role !== 'lead') {
+    if (taskRow.requested_by !== actor.id && project.role !== 'lead') {
       throw new HttpError(403, 'Chỉ người tạo task hoặc Lead mới có quyền dừng task.');
     }
     const input = z.object({ reason: z.string().optional() }).parse(await c.req.json().catch(() => ({})));
@@ -858,7 +1042,7 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
     const project = projectFor(sql, taskRow.project_id, actor);
     requireAISuitability(project);
-    if (taskRow.requested_by !== actor.id && actor.role !== 'lead') {
+    if (taskRow.requested_by !== actor.id && project.role !== 'lead') {
       throw new HttpError(403, 'Chỉ người tạo task hoặc Lead mới có quyền tiếp tục task.');
     }
     if (taskRow.status === 'blocked') {
@@ -895,9 +1079,12 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
           sql.prepare('UPDATE assistant_tasks SET workflow_id = ?, branch_id = ? WHERE id = ?').run(workflowId, branchId, taskRow.id);
         }
         let graphObj: WorkflowGraph | null = null;
-        const wfRow = sql.prepare('SELECT graph FROM workflows WHERE id = ?').get(workflowId) as { graph: string } | undefined;
+        const wfRow = sql.prepare('SELECT graph, current_branch_id FROM workflows WHERE id = ?').get(workflowId) as { graph: string; current_branch_id: string | null } | undefined;
         if (wfRow) {
-          try { graphObj = JSON.parse(wfRow.graph) as WorkflowGraph; } catch { graphObj = null; }
+          const branchRow = branchId && branchId !== wfRow.current_branch_id
+            ? sql.prepare('SELECT graph FROM workflow_branches WHERE id = ? AND workflow_id = ?').get(branchId, workflowId) as { graph: string } | undefined
+            : undefined;
+          try { graphObj = JSON.parse(branchRow?.graph ?? wfRow.graph) as WorkflowGraph; } catch { graphObj = null; }
         }
         const resumeGraph = (graphObj && Array.isArray(graphObj.nodes) && graphObj.nodes.length > 0)
           ? graphObj
@@ -938,7 +1125,7 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     const taskRow = sql.prepare('SELECT * FROM assistant_tasks WHERE id = ?').get(c.req.param('id')) as any;
     if (!taskRow) throw new HttpError(404, 'Không tìm thấy task.');
     const project = projectFor(sql, taskRow.project_id, actor);
-    requireAISuitability(project);
+    requireAIRead(project);
     const rows = sql.prepare('SELECT * FROM preview_outputs WHERE task_id = ? ORDER BY created_at ASC').all(taskRow.id) as DbPreviewRow[];
     return c.json({ previews: rows.map(formatPreviewRow) });
   });
@@ -1061,6 +1248,31 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
       },
     });
   });
+
+  interface DbWorkflowRow {
+    id: string;
+    project_id: string;
+    name: string;
+    revision: number;
+    current_branch_id: string | null;
+    graph: string;
+    created_by: string;
+    created_at: string;
+    updated_at: string;
+  }
+
+  interface DbBranchRow {
+    id: string;
+    workflow_id: string;
+    project_id: string;
+    name: string;
+    parent_branch_id: string | null;
+    source_node_id: string | null;
+    base_revision: number;
+    graph: string;
+    created_at: string;
+    updated_at: string;
+  }
 
   interface DbTaskRow {
     id: string;

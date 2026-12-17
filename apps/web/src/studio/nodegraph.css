@@ -7,6 +7,27 @@
   flex-direction: column;
 }
 
+.ng-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline, #dee1e6);
+  background: var(--white, #fff);
+}
+
+.ng-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ng-selected {
+  color: var(--body, #5b616e);
+  font-size: 12px;
+}
+
 .ng-viewport {
   position: relative;
   flex: 1;
@@ -98,9 +119,13 @@
 }
 
 .ng-node[data-dragging] {
-  box-shadow: 0 20px 40px -10px rgba(10, 11, 13, 0.22), 0 0 0 1px rgba(255, 85, 0, 0.35);
+  box-shadow: 0 20px 40px -10px rgba(10, 11, 13, 0.22);
+  outline: 2px solid var(--primary, #0052ff);
   transform: scale(1.02);
   z-index: 10;
+}
+.ng-node[data-selected] {
+  border-color: var(--primary, #0052ff);
 }
 .ng-node[data-dragging] .ng-node-header {
   cursor: grabbing;
@@ -221,11 +246,7 @@
 }
 
 .ng-error {
-  position: absolute;
-  z-index: 2;
-  top: 8px;
-  left: 8px;
-  right: 8px;
+  margin: 8px 12px 0;
   padding: 8px 12px;
   border: 1px solid var(--down, #cf202f);
   border-radius: var(--r-input, 12px);
@@ -254,7 +275,6 @@
 }
 .ng-edge:hover {
   stroke-width: 3.5;
-  filter: drop-shadow(0 0 4px var(--ng-socket));
 }
 .ng-field input, .ng-field textarea {
   transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out;
@@ -270,10 +290,34 @@
 }
 
 .ng-socket:hover {
-  transform: scale(1.3);
-  box-shadow: 0 0 8px currentColor;
+  transform: scale(1.15);
 }
 
 .ng-action:active:not(:disabled) {
   transform: scale(0.96);
+}
+
+.ng-viewport:focus-visible {
+  outline: 2px solid var(--primary, #0052ff);
+  outline-offset: -2px;
+}
+
+.ng-widget:focus-visible,
+.ng-action:focus-visible {
+  outline: 2px solid var(--primary, #0052ff);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ng-root *,
+  .ng-root *::before,
+  .ng-root *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+  .ng-node[data-dragging],
+  .ng-socket:hover,
+  .ng-action:active:not(:disabled) {
+    transform: none;
+  }
 }

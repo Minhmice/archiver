@@ -38,7 +38,7 @@ export function PreviewGallery({ previews, runs, events, names, mediaUrl, canSav
       const failed = await onSave(ids);
       const failedIds = Object.keys(failed);
       setSelected(failedIds);
-      if (failedIds.length < ids.length) setMessage(`Saved ${ids.length - failedIds.length} to Moodboard.`);
+      if (failedIds.length < ids.length) setMessage(`Saved ${ids.length - failedIds.length} to Reference Board.`);
       if (failedIds.length) setFailure(`Not saved: ${[...new Set(Object.values(failed))].join("; ")}`);
     } finally { setSaving(false); }
   };
@@ -47,7 +47,7 @@ export function PreviewGallery({ previews, runs, events, names, mediaUrl, canSav
     <section className="studio-gallery" aria-label="Preview gallery">
       <header className="studio-gallery-head">
         <h2>Previews</h2>
-        <button className="btn btn-primary btn-sm" type="button" disabled={!canSave || saving || live.length === 0} onClick={() => void save()}>Save to Moodboard</button>
+        <button className="btn btn-primary btn-sm" type="button" disabled={!canSave || saving || live.length === 0} onClick={() => void save()}>Save to Reference Board</button>
       </header>
       <p className="studio-status" role="status" aria-live="polite">{message || `${live.length} selected`}</p>
       {failure && <p className="studio-error" role="alert">{failure}</p>}

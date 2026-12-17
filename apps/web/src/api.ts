@@ -1,4 +1,4 @@
-import type { AssistantEvent, AssistantPlan, OptionCard, RunStatus, TaskStatus, WorkflowGraph } from "@archiver/contracts";
+import type { AssistantEvent, AssistantPlan, OptionCard, RunStatus, TaskStatus, WorkflowGraph, WorkflowNodeDefinition } from "@archiver/contracts";
 
 export type Role = "lead" | "designer" | "task-giver" | "client";
 export type IngestMode = "normal" | "optimize";
@@ -95,6 +95,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+const put = (data: unknown): RequestInit => ({ method: "PUT", body: JSON.stringify(data) });
 const json = (data: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(data) });
 const sinceQuery = (since?: string) => since === undefined ? "" : `?since=${encodeURIComponent(since)}`;
 
@@ -113,6 +114,8 @@ export interface StudioPreview {
 }
 export interface StudioEvent { id: string; taskId: string; seq: number; event: AssistantEvent; createdAt: string }
 export interface StudioTaskDetail { task: StudioTask; plan: AssistantPlan | null; events: StudioEvent[]; runs: StudioRun[]; previews: StudioPreview[] }
+export interface StudioBranch { id: string; workflowId: string; name: string; parentBranchId: string | null; baseRevision: number; createdAt: string; updatedAt: string }
+export interface StudioAnswer { cardId: string; choiceIds: string[]; freeText?: string }
 
 export const api = {
   me: () => request<{ actor: Actor | null; needsBootstrap: boolean }>("/me"),
@@ -148,9 +151,15 @@ export const api = {
   share: (id: string) => request<{ token: string }>(`/projects/${encodeURIComponent(id)}/shares`, json({})),
   revokeShares: (id: string) => request<{ ok: true }>(`/projects/${encodeURIComponent(id)}/shares/revoke`, json({})),
   workflows: (projectId: string) => request<{ workflows: StudioWorkflow[] }>(`/projects/${encodeURIComponent(projectId)}/workflows`),
+  nodeDefinitions: () => request<{ definitions: WorkflowNodeDefinition[] }>("/workflow-node-definitions"),
+  saveWorkflow: (workflowId: string, baseRevision: number, graph: Pick<WorkflowGraph, "nodes" | "edges">) => request<{ workflow: StudioWorkflow }>(`/workflows/${encodeURIComponent(workflowId)}`, put({ baseRevision, graph })),
+  branches: (workflowId: string) => request<{ branches: StudioBranch[]; currentBranchId: string | null }>(`/workflows/${encodeURIComponent(workflowId)}/branches`),
+  createBranch: (workflowId: string, data: { name: string; baseRevision: number; sourceNodeId?: string }) => request<{ branch: StudioBranch }>(`/workflows/${encodeURIComponent(workflowId)}/branches`, json(data)),
+  switchBranch: (workflowId: string, branchId: string, baseRevision: number) => request<{ workflow: StudioWorkflow }>(`/workflows/${encodeURIComponent(workflowId)}/branches/${encodeURIComponent(branchId)}/switch`, json({ baseRevision })),
   assistantTasks: (projectId: string) => request<{ tasks: StudioTask[] }>(`/projects/${encodeURIComponent(projectId)}/assistant/tasks`),
   createAssistantTask: (projectId: string, data: { conversationKind: "personal" | "group"; brief: string; attachedAssetIds: string[]; workflowId?: string }) => request<{ task: StudioTask; plan: AssistantPlan; optionCards?: OptionCard[] }>(`/projects/${encodeURIComponent(projectId)}/assistant/tasks`, json(data)),
   task: (taskId: string) => request<StudioTaskDetail>(`/assistant/tasks/${encodeURIComponent(taskId)}`),
+  answerTask: (taskId: string, planRevision: number, answers: StudioAnswer[]) => request<{ task: StudioTask; plan: AssistantPlan }>(`/assistant/tasks/${encodeURIComponent(taskId)}/answers`, json({ planRevision, answers })),
   approvePlan: (taskId: string, planRevision: number) => request<{ task: StudioTask }>(`/assistant/tasks/${encodeURIComponent(taskId)}/plan/approve`, json({ planRevision })),
   stopTask: (taskId: string, reason?: string) => request<{ task: StudioTask }>(`/assistant/tasks/${encodeURIComponent(taskId)}/stop`, json(reason ? { reason } : {})),
   resumeTask: (taskId: string) => request<{ task: StudioTask }>(`/assistant/tasks/${encodeURIComponent(taskId)}/resume`, json({})),

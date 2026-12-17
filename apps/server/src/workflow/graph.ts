@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type {
   WorkflowGraph,
   WorkflowNode,
@@ -8,6 +9,31 @@ import type {
   WorkflowSocketDefinition,
 } from '@archiver/contracts';
 import { nodeRegistry } from './registry.js';
+
+const identifier = z.string().min(1).max(200);
+const slotName = z.string().min(1).max(100);
+const coordinate = z.number().min(-1e7).max(1e7);
+
+export const graphInput = z.object({
+  nodes: z.array(z.object({
+    id: identifier,
+    type: z.string().refine((type) => nodeRegistry.has(type), 'Loại node không hợp lệ.'),
+    position: z.object({ x: coordinate, y: coordinate }),
+    widgetValues: z.record(z.string().max(100), z.union([z.string().max(20000), z.number(), z.boolean(), z.null()])),
+  })).max(500),
+  edges: z.array(z.object({ id: identifier, source: identifier, sourceSlot: slotName, target: identifier, targetSlot: slotName })).max(2000),
+}).superRefine((graph, ctx) => {
+  const nodeIds = new Set<string>();
+  for (const node of graph.nodes) {
+    if (nodeIds.has(node.id)) ctx.addIssue({ code: 'custom', message: `Node trùng ID: ${node.id}` });
+    nodeIds.add(node.id);
+  }
+  const edgeIds = new Set<string>();
+  for (const edge of graph.edges) {
+    if (edgeIds.has(edge.id)) ctx.addIssue({ code: 'custom', message: `Edge trùng ID: ${edge.id}` });
+    edgeIds.add(edge.id);
+  }
+});
 
 export function validateWorkflow(graph: WorkflowGraph): GraphValidation {
   const issues: GraphValidationIssue[] = [];

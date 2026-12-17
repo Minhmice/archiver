@@ -98,5 +98,7 @@ const statements = [
 export function migrate(sqlite: Database.Database): void {
   sqlite.transaction(() => {
     for (const statement of statements) sqlite.exec(statement);
+    const branchColumns = sqlite.prepare("PRAGMA table_info(workflow_branches)").all() as Array<{ name: string }>;
+    if (!branchColumns.some((column) => column.name === "source_node_id")) sqlite.exec("ALTER TABLE workflow_branches ADD COLUMN source_node_id TEXT");
   })();
 }

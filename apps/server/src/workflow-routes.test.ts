@@ -151,13 +151,24 @@ test('AI Studio workflow routes: authorization, lifecycle, and preview save', as
     const taskDetail = (await taskDetailRes.json() as TaskDetail);
     assert.equal(taskDetail.task.id, taskId);
 
+    // Approval is blocked while option cards are unanswered
+    assert.equal((await post(`/api/assistant/tasks/${taskId}/plan/approve`, { planRevision: 1 }, leadCookie)).status, 409);
+    const answerRes = await post(`/api/assistant/tasks/${taskId}/answers`, {
+      planRevision: 1,
+      answers: [{ cardId: 'style_direction', choiceIds: ['modern'] }],
+    }, leadCookie);
+    assert.equal(answerRes.status, 200);
+    const answered = await answerRes.json() as { plan: { revision: number; goal: string } };
+    assert.equal(answered.plan.revision, 2);
+    assert.match(answered.plan.goal, /Hiện đại/);
+
     // Approve plan (single human approval gate)
     const approvePlanRes = await post(`/api/assistant/tasks/${taskId}/plan/approve`, {
-      planRevision: 1,
+      planRevision: 2,
     }, leadCookie);
     assert.equal(approvePlanRes.status, 200);
     const approvedTask = (await approvePlanRes.json() as { task: { status: string; approvedPlanRevision: number } }).task;
-    assert.equal(approvedTask.approvedPlanRevision, 1);
+    assert.equal(approvedTask.approvedPlanRevision, 2);
     assert.equal(approvedTask.status, 'running');
 
     // Stop task
@@ -280,14 +291,20 @@ test('AI Studio assistant task created without workflowId can approve and run', 
     const taskBody = await createTaskRes.json() as { task: { id: string; status: string } };
     const taskId = taskBody.task.id;
 
-    const approvePlanRes = await post(`/api/assistant/tasks/${taskId}/plan/approve`, {
+    const answerRes = await post(`/api/assistant/tasks/${taskId}/answers`, {
       planRevision: 1,
+      answers: [{ cardId: 'style_direction', choiceIds: ['classic'] }],
+    }, leadCookie);
+    assert.equal(answerRes.status, 200);
+
+    const approvePlanRes = await post(`/api/assistant/tasks/${taskId}/plan/approve`, {
+      planRevision: 2,
     }, leadCookie);
     assert.equal(approvePlanRes.status, 200);
     const approvedBody = await approvePlanRes.json() as { task: { status: string; approvedPlanRevision: number } };
     const approvedTask = approvedBody.task;
     assert.equal(approvedTask.status, 'running');
-    assert.equal(approvedTask.approvedPlanRevision, 1);
+    assert.equal(approvedTask.approvedPlanRevision, 2);
 
     const runRow = db.sqlite.prepare('SELECT * FROM workflow_runs WHERE task_id = ?').get(taskId) as { workflow_id: string; graph_snapshot: string } | undefined;
     assert.ok(runRow);

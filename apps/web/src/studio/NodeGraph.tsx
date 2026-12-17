@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Crosshair, ZoomIn, ZoomOut } from "lucide-react";
 import type {
   EdgeId,
   NodeId,
@@ -20,10 +21,17 @@ export const HEADER_HEIGHT = 32;
 export const ROW_HEIGHT = 28;
 const KEY_STEP = 16;
 const KEY_STEP_LARGE = 64;
+const NODE_STEP = 32;
+const PAN_STEP = 96;
 
 export interface SocketRef {
   nodeId: NodeId;
   slot: string;
+}
+
+export interface GraphAsset {
+  assetId: string;
+  name: string;
 }
 
 export type ConnectResult = { ok: true; graph: WorkflowGraph } | { ok: false; error: string };
@@ -31,6 +39,7 @@ export type ConnectResult = { ok: true; graph: WorkflowGraph } | { ok: false; er
 export interface NodeGraphProps {
   graph: WorkflowGraph;
   definitions: WorkflowNodeDefinition[];
+  assets?: GraphAsset[];
   readOnly?: boolean;
   initialCamera?: Camera;
   onChange: (graph: WorkflowGraph) => void;
@@ -135,13 +144,22 @@ interface Wire {
   from: SocketRef;
   dataType: SocketDataType;
   pointer: boolean;
+  pointerId?: number;
 }
 
 type Interaction =
-  | { kind: "pan"; startX: number; startY: number; camera: Camera }
-  | { kind: "node"; id: NodeId; startX: number; startY: number; origin: Point };
+  | { kind: "pan"; pointerId: number; startX: number; startY: number; camera: Camera }
+  | { kind: "node"; pointerId: number; id: NodeId; startX: number; startY: number; origin: Point };
 
-export function NodeGraph({ graph, definitions, readOnly = false, initialCamera, onChange, onAttachAsset, onBranch }: NodeGraphProps) {
+const capture = (element: Element, pointerId: number) => {
+  try {
+    element.setPointerCapture?.(pointerId);
+  } catch {
+    return;
+  }
+};
+
+export function NodeGraph({ graph, definitions, assets, readOnly = false, initialCamera, onChange, onAttachAsset, onBranch }: NodeGraphProps) {
   const defs = useMemo(() => new Map(definitions.map((def) => [def.type as string, def])), [definitions]);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [camera, setCamera] = useState<Camera>(initialCamera ?? { x: 0, y: 0, zoom: 1 });
@@ -149,6 +167,7 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
   const [wire, setWireState] = useState<Wire | null>(null);
   const [pointer, setPointer] = useState<Point>({ x: 0, y: 0 });
   const [dragPosition, setDragPosition] = useState<{ id: NodeId; position: Point } | null>(null);
+  const [selectedId, setSelectedId] = useState<NodeId | null>(null);
   const wireRef = useRef<Wire | null>(null);
   const interactionRef = useRef<Interaction | null>(null);
   const cameraRef = useRef(camera);
@@ -162,6 +181,12 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
     wireRef.current = next;
     setWireState(next);
   }, []);
+
+  const cancelGesture = useCallback(() => {
+    interactionRef.current = null;
+    setDragPosition(null);
+    if (wireRef.current?.pointer) setWire(null);
+  }, [setWire]);
 
   const toWorld = useCallback((clientX: number, clientY: number): Point => {
     const rect = viewportRef.current?.getBoundingClientRect();
@@ -184,10 +209,15 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
   }, []);
 
   useEffect(() => {
+    if (readOnly) cancelGesture();
+  }, [readOnly, cancelGesture]);
+
+  useEffect(() => {
     const onMove = (event: PointerEvent) => {
+      const active = wireRef.current;
+      if (active?.pointer && active.pointerId === event.pointerId) setPointer(toWorld(event.clientX, event.clientY));
       const action = interactionRef.current;
-      if (wireRef.current?.pointer) setPointer(toWorld(event.clientX, event.clientY));
-      if (!action) return;
+      if (!action || action.pointerId !== event.pointerId) return;
       const zoom = cameraRef.current.zoom;
       if (action.kind === "pan") {
         setCamera({
@@ -207,27 +237,41 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
     };
     const onUp = (event: PointerEvent) => {
       const action = interactionRef.current;
-      interactionRef.current = null;
-      if (action?.kind === "node") {
-        const zoom = cameraRef.current.zoom;
-        const position = {
-          x: Math.round(action.origin.x + (event.clientX - action.startX) / zoom),
-          y: Math.round(action.origin.y + (event.clientY - action.startY) / zoom),
-        };
-        setDragPosition(null);
-        if (position.x !== action.origin.x || position.y !== action.origin.y) {
-          onChangeRef.current(moveNode(graphRef.current, action.id, position));
+      if (action && action.pointerId === event.pointerId) {
+        interactionRef.current = null;
+        if (action.kind === "node") {
+          const zoom = cameraRef.current.zoom;
+          const position = {
+            x: Math.round(action.origin.x + (event.clientX - action.startX) / zoom),
+            y: Math.round(action.origin.y + (event.clientY - action.startY) / zoom),
+          };
+          setDragPosition(null);
+          if (position.x !== action.origin.x || position.y !== action.origin.y) {
+            onChangeRef.current(moveNode(graphRef.current, action.id, position));
+          }
         }
       }
-      if (wireRef.current?.pointer) setWire(null);
+      const active = wireRef.current;
+      if (active?.pointer && active.pointerId === event.pointerId) setWire(null);
+    };
+    const onAbort = (event: PointerEvent) => {
+      const action = interactionRef.current;
+      const active = wireRef.current;
+      if ((action && action.pointerId === event.pointerId) || (active?.pointer && active.pointerId === event.pointerId)) cancelGesture();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onAbort);
+    window.addEventListener("lostpointercapture", onAbort);
+    window.addEventListener("blur", cancelGesture);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onAbort);
+      window.removeEventListener("lostpointercapture", onAbort);
+      window.removeEventListener("blur", cancelGesture);
     };
-  }, [setWire, toWorld]);
+  }, [setWire, toWorld, cancelGesture]);
 
   const commit = (next: WorkflowGraph) => {
     setError(null);
@@ -290,21 +334,64 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
     commit(moveNode(graph, node.id, { x: node.position.x + move.x, y: node.position.y + move.y }));
   };
 
+  const panBy = (dx: number, dy: number) => {
+    setCamera((current) => ({ ...current, x: current.x + dx / current.zoom, y: current.y + dy / current.zoom }));
+  };
+
+  const zoomBy = (factor: number) => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    setCamera((current) => zoomAt(current, { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 }, factor));
+  };
+
+  const onViewportKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.target !== event.currentTarget) return;
+    const step = event.shiftKey ? PAN_STEP * 2 : PAN_STEP / 2;
+    const delta: Record<string, Point> = {
+      ArrowLeft: { x: -step, y: 0 },
+      ArrowRight: { x: step, y: 0 },
+      ArrowUp: { x: 0, y: -step },
+      ArrowDown: { x: 0, y: step },
+    };
+    const move = delta[event.key];
+    if (move) {
+      event.preventDefault();
+      panBy(move.x, move.y);
+    } else if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      zoomBy(1.25);
+    } else if (event.key === "-") {
+      event.preventDefault();
+      zoomBy(0.8);
+    }
+  };
+
   const onViewportPointerDown = (event: ReactPointerEvent) => {
-    if (event.button !== 0) return;
-    interactionRef.current = { kind: "pan", startX: event.clientX, startY: event.clientY, camera: cameraRef.current };
+    if (event.button !== 0 || interactionRef.current) return;
+    if ((event.target as Element).closest?.(".ng-node")) return;
+    interactionRef.current = { kind: "pan", pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, camera: cameraRef.current };
+    capture(event.currentTarget, event.pointerId);
     setWire(null);
   };
 
   const onHeaderPointerDown = (event: ReactPointerEvent, node: WorkflowNode) => {
-    if (event.button !== 0 || readOnly) return;
+    if (event.button !== 0) return;
+    setSelectedId(node.id);
+    if (readOnly || interactionRef.current) return;
     event.stopPropagation();
-    interactionRef.current = { kind: "node", id: node.id, startX: event.clientX, startY: event.clientY, origin: node.position };
+    interactionRef.current = { kind: "node", pointerId: event.pointerId, id: node.id, startX: event.clientX, startY: event.clientY, origin: node.position };
+    capture(event.currentTarget, event.pointerId);
   };
 
   const positionOf = (node: WorkflowNode): Point => (dragPosition?.id === node.id ? dragPosition.position : node.position);
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const origin = worldToScreen({ x: 0, y: 0 }, camera);
+  const selectedNode = selectedId ? nodeById.get(selectedId) : undefined;
+  const movable = !readOnly && !!selectedNode;
+
+  const moveSelected = (dx: number, dy: number) => {
+    if (!movable || !selectedNode) return;
+    commit(moveNode(graph, selectedNode.id, { x: selectedNode.position.x + dx, y: selectedNode.position.y + dy }));
+  };
 
   const renderEdge = (edge: WorkflowEdge) => {
     const source = nodeById.get(edge.source);
@@ -352,13 +439,13 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
         disabled={readOnly}
         onPointerDown={(event) => {
           event.stopPropagation();
-          if (event.button !== 0 || readOnly || direction !== "output") return;
+          if (event.button !== 0 || readOnly || direction !== "output" || interactionRef.current || wireRef.current?.pointer) return;
           setError(null);
-          setWire({ from: ref, dataType: socket.dataType, pointer: true });
+          setWire({ from: ref, dataType: socket.dataType, pointer: true, pointerId: event.pointerId });
           setPointer(toWorld(event.clientX, event.clientY));
         }}
         onPointerUp={(event) => {
-          if (direction === "input" && wireRef.current?.pointer) {
+          if (direction === "input" && wireRef.current?.pointer && wireRef.current.pointerId === event.pointerId) {
             event.stopPropagation();
             tryConnect(ref);
           }
@@ -388,15 +475,31 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
         {fields.map((field) => {
           const raw = node.widgetValues[field.key];
           const label = `${node.type} ${node.id} ${field.label}`;
-          const common = {
-            className: "ng-widget",
-            "aria-label": label,
-            disabled: readOnly,
-            value: raw === null || raw === undefined ? "" : String(raw),
+          const value = raw === null || raw === undefined ? "" : String(raw);
+          const change = (next: string) => {
+            if (!readOnly) commit(setWidgetValue(graph, node.id, field.key, typeof raw === "number" && next !== "" && !Number.isNaN(Number(next)) ? Number(next) : next));
           };
-          const change = (value: string) => {
-            if (!readOnly) commit(setWidgetValue(graph, node.id, field.key, typeof raw === "number" && value !== "" && !Number.isNaN(Number(value)) ? Number(value) : value));
-          };
+          if (assets && node.type === "ReferenceImage" && field.key === "assetId") {
+            return (
+              <select
+                key={field.key}
+                className="ng-widget"
+                aria-label={`${node.type} ${node.id} Image`}
+                disabled={readOnly}
+                value={value}
+                onChange={(event) => change(event.target.value)}
+              >
+                <option value="">Choose a board image</option>
+                {value && !assets.some((asset) => asset.assetId === value) ? <option value={value}>{value} (not on the board)</option> : null}
+                {assets.map((asset) => (
+                  <option key={asset.assetId} value={asset.assetId}>
+                    {asset.name}
+                  </option>
+                ))}
+              </select>
+            );
+          }
+          const common = { className: "ng-widget", "aria-label": label, disabled: readOnly, value };
           return field.kind === "textarea" ? (
             <textarea key={field.key} rows={3} {...common} onChange={(event) => change(event.target.value)} />
           ) : (
@@ -407,7 +510,7 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
           <button
             type="button"
             className="ng-action"
-            disabled={readOnly || !String(node.widgetValues.assetId ?? "")}
+            disabled={!String(node.widgetValues.assetId ?? "")}
             onClick={() => onAttachAsset(String(node.widgetValues.assetId))}
           >
             Attach asset {node.id}
@@ -422,8 +525,32 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
     );
   };
 
+  const iconProps = { size: 16, strokeWidth: 1.75, "aria-hidden": true } as const;
+
   return (
     <div className="ng-root">
+      <div className="ng-toolbar" role="toolbar" aria-label="Graph controls">
+        <div className="ng-toolbar-group" role="group" aria-label="Pan view">
+          <button type="button" className="icon-btn" aria-label="Pan left" onClick={() => panBy(-PAN_STEP, 0)}><ArrowLeft {...iconProps} /></button>
+          <button type="button" className="icon-btn" aria-label="Pan up" onClick={() => panBy(0, -PAN_STEP)}><ArrowUp {...iconProps} /></button>
+          <button type="button" className="icon-btn" aria-label="Pan down" onClick={() => panBy(0, PAN_STEP)}><ArrowDown {...iconProps} /></button>
+          <button type="button" className="icon-btn" aria-label="Pan right" onClick={() => panBy(PAN_STEP, 0)}><ArrowRight {...iconProps} /></button>
+        </div>
+        <div className="ng-toolbar-group" role="group" aria-label="Zoom">
+          <button type="button" className="icon-btn" aria-label="Zoom out" onClick={() => zoomBy(0.8)}><ZoomOut {...iconProps} /></button>
+          <button type="button" className="icon-btn" aria-label="Zoom in" onClick={() => zoomBy(1.25)}><ZoomIn {...iconProps} /></button>
+          <button type="button" className="icon-btn" aria-label="Reset view" onClick={() => setCamera(initialCamera ?? { x: 0, y: 0, zoom: 1 })}><Crosshair {...iconProps} /></button>
+        </div>
+        <div className="ng-toolbar-group" role="group" aria-label="Move selected node">
+          <button type="button" className="icon-btn" aria-label="Move node left" disabled={!movable} onClick={() => moveSelected(-NODE_STEP, 0)}><ArrowLeft {...iconProps} /></button>
+          <button type="button" className="icon-btn" aria-label="Move node up" disabled={!movable} onClick={() => moveSelected(0, -NODE_STEP)}><ArrowUp {...iconProps} /></button>
+          <button type="button" className="icon-btn" aria-label="Move node down" disabled={!movable} onClick={() => moveSelected(0, NODE_STEP)}><ArrowDown {...iconProps} /></button>
+          <button type="button" className="icon-btn" aria-label="Move node right" disabled={!movable} onClick={() => moveSelected(NODE_STEP, 0)}><ArrowRight {...iconProps} /></button>
+        </div>
+        <span className="ng-selected" role="status" aria-live="polite">
+          {selectedNode ? `${selectedNode.type} ${selectedNode.id} selected` : "Select a node to move it."}
+        </span>
+      </div>
       {error ? (
         <div className="ng-error" role="alert">
           {error}
@@ -435,7 +562,9 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
         data-readonly={readOnly || undefined}
         aria-label="Workflow node graph"
         role="application"
+        tabIndex={0}
         onPointerDown={onViewportPointerDown}
+        onKeyDown={onViewportKeyDown}
       >
         <div
           className="ng-world"
@@ -459,8 +588,10 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
                 data-node-id={node.id}
                 data-type={node.type}
                 data-dragging={dragPosition?.id === node.id || undefined}
+                data-selected={selectedId === node.id || undefined}
                 aria-label={`${node.type} node ${node.id}`}
                 style={{ left: position.x, top: position.y, width: NODE_WIDTH }}
+                onFocus={() => setSelectedId(node.id)}
                 onKeyDown={(event) => onNodeKeyDown(event, node)}
               >
                 <div className="ng-node-header" style={{ height: HEADER_HEIGHT }} onPointerDown={(event) => onHeaderPointerDown(event, node)}>

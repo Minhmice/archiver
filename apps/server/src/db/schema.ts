@@ -37,7 +37,7 @@ export const workflows = sqliteTable("workflows", {
 }, (t) => [index("workflows_project_updated_idx").on(t.projectId, t.updatedAt)]);
 export const workflowBranches = sqliteTable("workflow_branches", {
   id: id("id"), workflowId: text("workflow_id").notNull().references(() => workflows.id), projectId: text("project_id").notNull().references(() => projects.id), name: text("name").notNull(),
-  parentBranchId: text("parent_branch_id"), sourceRunId: text("source_run_id"), baseRevision: integer("base_revision").notNull().default(0), graph: json<Record<string, unknown>>("graph").notNull().default({}),
+  parentBranchId: text("parent_branch_id"), sourceRunId: text("source_run_id"), sourceNodeId: text("source_node_id"), baseRevision: integer("base_revision").notNull().default(0), graph: json<Record<string, unknown>>("graph").notNull().default({}),
   createdBy: text("created_by").notNull().references(() => users.id), createdAt: now(), updatedAt: ts("updated_at"),
 }, (t) => [index("workflow_branches_workflow_created_idx").on(t.workflowId, t.createdAt), index("workflow_branches_project_updated_idx").on(t.projectId, t.updatedAt)]);
 export const assistantConversations = sqliteTable("assistant_conversations", {
