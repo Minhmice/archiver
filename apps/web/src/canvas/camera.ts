@@ -1,4 +1,13 @@
-import type { BoardItem, Camera, Point, Size, SpatialIndex, Viewport } from "./types";
+import type { BoardItem, Bounds, Camera, Point, Size, SpatialIndex, Viewport } from "./types";
+
+const MIN_ZOOM = Number.EPSILON;
+const MAX_ZOOM = 1 / Number.EPSILON;
+
+export function isValidCamera(camera: Camera): boolean {
+  return Number.isFinite(camera.x) && Math.abs(camera.x) <= Number.MAX_SAFE_INTEGER &&
+    Number.isFinite(camera.y) && Math.abs(camera.y) <= Number.MAX_SAFE_INTEGER &&
+    Number.isFinite(camera.zoom) && camera.zoom >= MIN_ZOOM && camera.zoom <= MAX_ZOOM;
+}
 
 export function worldToScreen(point: Point, camera: Camera): Point {
   return {
@@ -15,13 +24,29 @@ export function cameraToWorld(point: Point, camera: Camera): Point {
 }
 
 export function zoomAt(camera: Camera, pointer: Point, factor: number): Camera {
-  const nextZoom = Math.min(4, Math.max(0.15, camera.zoom * factor));
+  if (!isValidCamera(camera) || !Number.isFinite(pointer.x) || !Number.isFinite(pointer.y) ||
+    !Number.isFinite(factor) || factor <= 0 || factor === 1) return camera;
+  const zoom = camera.zoom * factor;
+  if (!Number.isFinite(zoom) || zoom < MIN_ZOOM || zoom > MAX_ZOOM) return camera;
   const before = cameraToWorld(pointer, camera);
-  return {
-    zoom: nextZoom,
-    x: before.x - pointer.x / nextZoom,
-    y: before.y - pointer.y / nextZoom,
-  };
+  const next = { zoom, x: before.x - pointer.x / zoom, y: before.y - pointer.y / zoom };
+  return isValidCamera(next) ? next : camera;
+}
+
+export function fitCamera(bounds: Bounds, size: Size, padding = 32): Camera {
+  const fallback = { x: 0, y: 0, zoom: 1 };
+  const { minX, minY, maxX, maxY } = bounds;
+  if (![minX, minY, maxX, maxY, size.width, size.height, padding].every(Number.isFinite) ||
+    maxX < minX || maxY < minY || size.width <= 0 || size.height <= 0) return fallback;
+  const inset = Math.max(0, Math.min(padding, (Math.min(size.width, size.height) - 1) / 2));
+  const width = maxX - minX;
+  const height = maxY - minY;
+  const zoom = width === 0 && height === 0 ? 1 : Math.min(
+    width ? (size.width - 2 * inset) / width : Infinity,
+    height ? (size.height - 2 * inset) / height : Infinity,
+  );
+  const camera = { x: minX + width / 2 - size.width / (2 * zoom), y: minY + height / 2 - size.height / (2 * zoom), zoom };
+  return isValidCamera(camera) ? camera : fallback;
 }
 
 export function findFreePlacement(index: SpatialIndex, origin: Point, size: Size): Point {

@@ -18,7 +18,7 @@ const dom = await vi.hoisted(async () => {
 
 const mockApi = vi.hoisted(() => ({
   assistantTasks: vi.fn(), task: vi.fn(), createAssistantTask: vi.fn(), approvePlan: vi.fn(), stopTask: vi.fn(),
-  resumeTask: vi.fn(), savePreview: vi.fn(), board: vi.fn(),
+  resumeTask: vi.fn(), savePreview: vi.fn(),
 }));
 vi.mock("../api", () => ({ api: mockApi }));
 
@@ -30,11 +30,11 @@ const { Studio } = await import("./Studio");
 const actor: Actor = { id: "u1", name: "Mai", role: "designer", guest: false };
 const project: Project = { id: "p1", name: "Cat", brief: "", status: "active", role: "designer", revision: 3 };
 const item = (id: string, name: string): BoardItem => ({
-  id: `b-${id}`, assetId: id, name, sourceUrl: null, status: "media_ready", error: null, x: 0, y: 0, width: 100, height: 100, zIndex: 0, revision: 1,
-  mediaUrl: null, thumbnailUrl: null, colors: [], tags: [], uploaderName: "Mai", createdAt: "", hearts: 0, votes: 0, hearted: false, voted: false,
+  id: `b-${id}`, assetId: id, name, sourceUrl: null, status: "media_ready", error: null, canRetry: false, x: 0, y: 0, width: 100, height: 100, zIndex: 0, revision: 1,
+  mediaUrl: null, thumbnailUrl: null, colors: [], tags: [], uploaderName: "Mai", createdAt: "", placedAt: "", order: 1, hearts: 0, votes: 0, hearted: false, voted: false,
   pendingDelete: false, deletedAt: null, format: null, fileSize: 1,
 });
-const board: Board = { project, actor, items: [item("a1", "cat.png"), item("a2", "chair.png")] };
+const board: Board = { project, actor, cursor: "a", items: [item("a1", "cat.png"), item("a2", "chair.png")] };
 
 const plan = {
   taskId: "t1", revision: 2, goal: "Cat on chair", intendedUse: "Poster", mustKeep: ["Orange fur"], flexible: ["Background"],
@@ -60,13 +60,13 @@ const detail = (over: Partial<StudioTaskDetail> = {}): StudioTaskDetail => ({
 
 let container: HTMLElement;
 let root: Root;
-const onBoard = vi.fn();
+const onRefresh = vi.fn().mockResolvedValue(undefined);
 
 async function mount(over: { actor?: Actor; tasks?: StudioTask[]; detail?: StudioTaskDetail | null } = {}) {
   const d = over.detail === undefined ? detail() : over.detail;
   mockApi.assistantTasks.mockResolvedValue({ tasks: over.tasks ?? (d ? [d.task] : []) });
   if (d) mockApi.task.mockResolvedValue(d);
-  await act(async () => { root.render(createElement(Studio, { actor: over.actor ?? actor, project, board, onBoard })); });
+  await act(async () => { root.render(createElement(Studio, { actor: over.actor ?? actor, project, board, onRefresh })); });
 }
 const all = (selector: string) => [...dom.document.querySelectorAll(selector)] as unknown as HTMLElement[];
 const button = (text: string) => all("button").find(b => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim().startsWith(text) || (b.textContent ?? "").trim().startsWith(text));
@@ -85,7 +85,7 @@ const text = () => dom.document.body.textContent ?? "";
 
 beforeEach(() => {
   for (const fn of Object.values(mockApi)) fn.mockReset();
-  onBoard.mockReset();
+  onRefresh.mockReset().mockResolvedValue(undefined);
   dom.document.body.innerHTML = "<div id='root'></div>";
   container = dom.document.getElementById("root") as unknown as HTMLElement;
   root = createRoot(container);
@@ -254,7 +254,6 @@ describe("preview gallery", () => {
 
   it("multi-selects previews and saves only the selected on explicit Save to Moodboard", async () => {
     mockApi.savePreview.mockResolvedValue({ assetId: "x", boardItemId: "y" });
-    mockApi.board.mockResolvedValue({ ...board, project: { ...project, revision: 4 } });
     await mount({ detail: withPreviews() });
     await click(all("input[aria-label='Select preview pv1']")[0]);
     await click(all("input[aria-label='Select preview pv2']")[0]);
@@ -262,12 +261,11 @@ describe("preview gallery", () => {
     await click(button("Save to Moodboard"));
     expect(mockApi.savePreview.mock.calls.map(c => c[1])).toEqual(["pv1", "pv2"]);
     expect(mockApi.savePreview).toHaveBeenCalledWith("p1", "pv1", true);
-    expect(onBoard).toHaveBeenCalledWith(expect.objectContaining({ project: expect.objectContaining({ revision: 4 }) }));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
   });
 
   it("reports a failed save and keeps that preview selected", async () => {
     mockApi.savePreview.mockRejectedValue(new Error("Preview này đã được lưu"));
-    mockApi.board.mockResolvedValue(board);
     await mount({ detail: withPreviews() });
     await click(all("input[aria-label='Select preview pv1']")[0]);
     await click(button("Save to Moodboard"));

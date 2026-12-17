@@ -26,6 +26,7 @@ export interface BoardItem {
   sourceUrl: string | null;
   status: "source_only" | "fetching" | "media_ready" | "failed";
   error: string | null;
+  canRetry: boolean;
   x: number;
   y: number;
   width: number;
@@ -38,6 +39,8 @@ export interface BoardItem {
   tags: string[];
   uploaderName: string;
   createdAt: string;
+  placedAt: string;
+  order: number;
   hearts: number;
   votes: number;
   hearted: boolean;
@@ -52,7 +55,10 @@ export interface Board {
   project: Project;
   items: BoardItem[];
   actor: Actor;
+  cursor: string;
 }
+
+export type BoardResponse = Board | (Board & { baseCursor: string; removed: string[] });
 
 export interface Checkpoint {
   id: string;
@@ -90,6 +96,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 const json = (data: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(data) });
+const sinceQuery = (since?: string) => since === undefined ? "" : `?since=${encodeURIComponent(since)}`;
 
 /** Server payload shapes of the AI Studio routes (see apps/server/src/app.ts formatTaskRow/formatRunRow/formatPreviewRow). */
 export interface StudioWorkflow { id: string; projectId: string; name: string; revision: number; currentBranchId: string | null; graph: WorkflowGraph; createdBy: string; createdAt: string; updatedAt: string }
@@ -116,20 +123,24 @@ export const api = {
   joinShare: (data: { token: string; name: string }) => request<{ actor: Actor; projectId: string }>("/share/join", json(data)),
   projects: () => request<{ projects: Project[] }>("/projects"),
   createProject: (name: string) => request<{ project: Project }>("/projects", json({ name })),
-  board: (id: string) => request<Board>(`/projects/${encodeURIComponent(id)}/board`),
-  command: (projectId: string, type: string, payload: object, expectedRevision?: number) => request<{ board?: Board; project?: Project }>(`/projects/${encodeURIComponent(projectId)}/commands`, json({ commandId: crypto.randomUUID(), type, payload, ...(expectedRevision === undefined ? {} : { expectedRevision }) })),
-  upload: (projectId: string, file: File, mode: IngestMode, x: number, y: number, commandId?: string) => {
+  board: (id: string, since?: string) => request<BoardResponse>(`/projects/${encodeURIComponent(id)}/board${sinceQuery(since)}`),
+  command: (projectId: string, type: string, payload: object, expectedRevision?: number, since?: string) => request<{ board?: BoardResponse; project?: Project }>(`/projects/${encodeURIComponent(projectId)}/commands${sinceQuery(since)}`, json({ commandId: crypto.randomUUID(), type, payload, ...(expectedRevision === undefined ? {} : { expectedRevision }) })),
+  upload: (projectId: string, file: File, mode: IngestMode, x: number, y: number, commandId?: string, since?: string, actorId?: string) => {
     const data = new FormData();
     data.set("file", file);
     data.set("mode", mode);
     data.set("commandId", commandId || crypto.randomUUID());
     data.set("x", String(x));
     data.set("y", String(y));
-    return request<{ board: Board }>(`/projects/${encodeURIComponent(projectId)}/uploads`, { method: "POST", body: data });
+    if (actorId !== undefined) data.set("actorId", actorId);
+    const query = new URLSearchParams();
+    if (since !== undefined) query.set("since", since);
+    if (actorId !== undefined) query.set("async", "1");
+    return request<{ board: BoardResponse }>(`/projects/${encodeURIComponent(projectId)}/uploads${query.size ? `?${query}` : ""}`, { method: "POST", body: data });
   },
   realtimeToken: (id: string) => request<{ token: string; url: string; documentName: string }>(`/projects/${encodeURIComponent(id)}/realtime-token`),
   originalMediaUrl: (projectId: string, assetId: string) => `/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(assetId)}?variant=original`,
-  addUrl: (projectId: string, url: string, mode: IngestMode, x: number, y: number) => request<{ board: Board }>(`/projects/${encodeURIComponent(projectId)}/urls`, json({ url, mode, commandId: crypto.randomUUID(), x, y })),
+  addUrl: (projectId: string, url: string, mode: IngestMode, x: number, y: number, since?: string) => request<{ board: BoardResponse }>(`/projects/${encodeURIComponent(projectId)}/urls${sinceQuery(since)}`, json({ url, mode, commandId: crypto.randomUUID(), x, y })),
   retryAsset: (projectId: string, assetId: string) => request<{ ok: true }>(`/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/retry`, json({})),
   activity: (id: string) => request<{ events: ActivityEvent[] }>(`/projects/${encodeURIComponent(id)}/activity`),
   checkpoints: (id: string) => request<{ checkpoints: Checkpoint[] }>(`/projects/${encodeURIComponent(id)}/checkpoints`),

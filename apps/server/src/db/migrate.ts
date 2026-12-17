@@ -15,11 +15,17 @@ const statements = [
   `CREATE TABLE IF NOT EXISTS board_items (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, asset_id TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL, z_index INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0, deleted_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS reactions (item_id TEXT NOT NULL, actor_id TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(item_id,actor_id,kind))`,
   `CREATE TABLE IF NOT EXISTS deletion_requests (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, item_id TEXT NOT NULL, actor_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, resolved_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS deletion_pending_idx ON deletion_requests(item_id) WHERE status='pending'`,
+  `CREATE INDEX IF NOT EXISTS board_project_asset_idx ON board_items(project_id,asset_id)`,
+  `CREATE TABLE IF NOT EXISTS image_processing_cache (original_hash TEXT NOT NULL, pipeline_version INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, colors TEXT NOT NULL, variants TEXT NOT NULL, PRIMARY KEY(original_hash,pipeline_version))`,
+  `CREATE TABLE IF NOT EXISTS upload_queue (asset_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, guest INTEGER NOT NULL, mode TEXT NOT NULL, path TEXT NOT NULL, created_at TEXT NOT NULL, error TEXT)`,
+  `CREATE INDEX IF NOT EXISTS upload_pending_idx ON upload_queue(created_at) WHERE error IS NULL`,
   `CREATE TABLE IF NOT EXISTS trash_items (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, item_id TEXT NOT NULL, snapshot TEXT NOT NULL, created_at TEXT NOT NULL, purged_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS snapshots (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS snapshot_assets (snapshot_id TEXT NOT NULL, item_id TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(snapshot_id,item_id))`,
   `CREATE TABLE IF NOT EXISTS audit_logs (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, target_id TEXT, metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS ingest_jobs (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, asset_id TEXT NOT NULL, url TEXT, mode TEXT NOT NULL, status TEXT NOT NULL, error TEXT, retry_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS ingest_asset_idx ON ingest_jobs(asset_id)`,
   `CREATE TABLE IF NOT EXISTS share_tokens (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, expires_at TEXT, revoked_at TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS projection_events (project_id TEXT NOT NULL, sequence INTEGER NOT NULL, command_id TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(project_id,sequence))`,
@@ -66,6 +72,27 @@ const statements = [
   `CREATE INDEX IF NOT EXISTS asset_lineage_task_idx ON asset_lineage(task_id)`,
   `CREATE INDEX IF NOT EXISTS asset_lineage_run_idx ON asset_lineage(run_id)`,
   `CREATE INDEX IF NOT EXISTS asset_lineage_preview_idx ON asset_lineage(preview_id)`,
+  // An event cursor must also cover media-only updates that don't change projects.revision.
+  `CREATE TABLE IF NOT EXISTS board_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, item_id TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS board_changes_project ON board_changes(project_id,seq)`,
+  `CREATE TRIGGER IF NOT EXISTS trim_board_changes AFTER INSERT ON board_changes WHEN NEW.seq % 256 = 0 BEGIN
+    DELETE FROM board_changes WHERE seq <= NEW.seq - 4096;
+  END`,
+  ...['INSERT', 'UPDATE', 'DELETE'].map(event => {
+    const row = event === 'DELETE' ? 'OLD' : 'NEW';
+    return `CREATE TRIGGER IF NOT EXISTS board_item_${event} AFTER ${event} ON board_items BEGIN
+      INSERT INTO board_changes(project_id,item_id) VALUES(${row}.project_id,${row}.id);
+    END`;
+  }),
+  `CREATE TRIGGER IF NOT EXISTS board_media_update AFTER UPDATE OF name,tags,colors,status,error,media_hash ON assets BEGIN
+    INSERT INTO board_changes(project_id,item_id) SELECT project_id,id FROM board_items WHERE project_id=NEW.project_id AND asset_id=NEW.id;
+  END`,
+  ...['reactions', 'deletion_requests'].flatMap(table => ['INSERT', 'UPDATE', 'DELETE'].map(event => {
+    const row = event === 'DELETE' ? 'OLD' : 'NEW';
+    return `CREATE TRIGGER IF NOT EXISTS board_${table}_${event} AFTER ${event} ON ${table} BEGIN
+      INSERT INTO board_changes(project_id,item_id) SELECT project_id,id FROM board_items WHERE id=${row}.item_id;
+    END`;
+  })),
 ];
 
 export function migrate(sqlite: Database.Database): void {

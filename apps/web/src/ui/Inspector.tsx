@@ -60,13 +60,15 @@ interface InspectorProps {
   selected: string[];
   actor: Actor;
   canEdit: boolean;
+  canRetry: boolean;
   colorFilter: string;
   onColor: (color: string) => void;
   onRun: (type: string, payload: object) => Promise<void>;
+  onRetry: (assetId: string) => Promise<void>;
   onCopy: () => Promise<void>;
 }
 
-export function Inspector({ item, selected, actor, canEdit, colorFilter, onColor, onRun, onCopy }: InspectorProps) {
+export function Inspector({ item, selected, actor, canEdit, canRetry, colorFilter, onColor, onRun, onRetry, onCopy }: InspectorProps) {
   const [tags, setTags] = useState(item?.tags.join(", ") || "");
   const [name, setName] = useState(item?.name || "");
   const [copied, setCopied] = useState(false);
@@ -158,6 +160,10 @@ export function Inspector({ item, selected, actor, canEdit, colorFilter, onColor
               </div>
             </div>
           ) : null}
+          {item.status === "failed" ? <div role="status">
+            <p>{item.error || "Asset processing failed."}</p>
+            {canRetry && item.canRetry ? <button type="button" className="btn btn-secondary btn-sm" onClick={() => void onRetry(item.assetId)}>Retry</button> : null}
+          </div> : null}
           <div className="reaction-row">
             <ReactButton label="Heart" icon={Heart} active={item.hearted} count={item.hearts || 0} onClick={() => void onRun("react", { id: item.id, kind: "heart" })} />
             <ReactButton label="Vote" icon={ArrowBigUp} active={item.voted} count={item.votes || 0} onClick={() => void onRun("react", { id: item.id, kind: "vote" })} />

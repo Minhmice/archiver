@@ -1,0 +1,25 @@
+.focus-dialog {
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #fafafa;
+  color: #1e1e1e;
+  overflow: hidden;
+}
+
+.focus-dialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+.focus-dialog[open] { display: flex; flex-direction: column; }
+.focus-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 20px; background: #fff; border-bottom: 1px solid #ddd; }
+.focus-header h2 { margin: 0; overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.focus-header button { flex: none; width: 40px; height: 40px; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 28px; cursor: pointer; }
+.focus-header button:hover { background: #eee; }
+.focus-header button:focus-visible { outline: 2px solid #333; outline-offset: 2px; }
+.focus-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; }
+.focus-viewport:active { cursor: grabbing; }
+.focus-image { position: absolute; top: 0; left: 0; display: block; max-width: none; max-height: none; transform-origin: 0 0; user-select: none; pointer-events: none; }
+.focus-status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: #555; }

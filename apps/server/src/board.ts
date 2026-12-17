@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { findPlacement, placementGap } from './placement.js';
 import type Database from 'better-sqlite3';
 import { z } from 'zod';
 import { HttpError, projectFor, requireCapability, type Actor } from './auth.js';
@@ -7,26 +8,68 @@ export interface Placement { id: string; project_id: string; asset_id: string; x
 interface AssetRow { id: string; project_id: string; media_hash: string | null; name: string; source_url: string | null; status: string; error: string | null; uploader_id: string; width: number | null; height: number | null; colors: string; tags: string; created_at: string; updated_at: string }
 export const changedListeners = new Set<(projectId: string) => void>();
 export function publishChange(projectId: string) { for (const listener of changedListeners) listener(projectId); }
-export function board(sql: Database.Database, projectId: string, actor: Actor) {
+// A restart, different viewer/role, or expired journal window forces a full snapshot.
+const cursorKey = randomBytes(32);
+export function board(sql: Database.Database, projectId: string, actor: Actor, since?: string) {
   const project = projectFor(sql, projectId, actor);
-  const placements = sql.prepare('SELECT * FROM board_items WHERE project_id=? ORDER BY z_index,created_at').all(projectId) as Placement[];
-  const items = placements.map(item => {
-    const asset = sql.prepare('SELECT * FROM assets WHERE id=? AND project_id=?').get(item.asset_id, projectId) as AssetRow;
-    const uploader = sql.prepare('SELECT name FROM users WHERE id=? UNION ALL SELECT name FROM guest_actors WHERE id=? LIMIT 1').get(asset.uploader_id, asset.uploader_id) as { name: string } | undefined;
-    const counts = sql.prepare('SELECT kind,COUNT(*) AS count FROM reactions WHERE item_id=? GROUP BY kind').all(item.id) as Array<{ kind: string; count: number }>;
-    const mine = sql.prepare('SELECT kind FROM reactions WHERE item_id=? AND actor_id=?').all(item.id, actor.id) as Array<{ kind: string }>;
-    const variant = sql.prepare("SELECT byte_size FROM asset_variants WHERE asset_id=? AND variant IN ('original','display') ORDER BY CASE variant WHEN 'original' THEN 0 ELSE 1 END LIMIT 1").get(asset.id) as { byte_size: number } | undefined;
-    return { id: item.id, assetId: asset.id, name: asset.name, sourceUrl: asset.source_url, status: asset.status, error: asset.error, x: item.x, y: item.y, width: item.width, height: item.height, zIndex: item.z_index, revision: item.revision, mediaUrl: asset.media_hash ? `/api/projects/${projectId}/media/${asset.id}?variant=display` : null, thumbnailUrl: asset.media_hash ? `/api/projects/${projectId}/media/${asset.id}?variant=thumbnail` : null, colors: JSON.parse(asset.colors) as string[], tags: JSON.parse(asset.tags) as string[], uploaderName: uploader?.name ?? 'Thành viên', createdAt: asset.created_at, hearts: counts.find(c => c.kind === 'heart')?.count ?? 0, votes: counts.find(c => c.kind === 'vote')?.count ?? 0, hearted: mine.some(c => c.kind === 'heart'), voted: mine.some(c => c.kind === 'vote'), pendingDelete: Boolean(sql.prepare("SELECT 1 FROM deletion_requests WHERE item_id=? AND status='pending'").get(item.id)), deletedAt: item.deleted_at, format: asset.media_hash ? 'image' : null, fileSize: variant?.byte_size ?? 0 };
-  });
-  return { project, items, actor: { ...actor, role: project.role } };
-}
-export function freePlacement(sql: Database.Database, projectId: string, width: number, height: number, origin = { x: 0, y: 0 }) {
-  const items = sql.prepare('SELECT x,y,width,height FROM board_items WHERE project_id=? AND deleted_at IS NULL').all(projectId) as Array<{ x: number; y: number; width: number; height: number }>;
-  for (let n = 0; n < 100000; n++) {
-    const angle = n * 0.37; const radius = n === 0 ? 0 : 18 * Math.sqrt(n); const x = origin.x + Math.cos(angle) * radius; const y = origin.y + Math.sin(angle) * radius;
-    if (!items.some(i => x < i.x + i.width + 24 && x + width + 24 > i.x && y < i.y + i.height + 24 && y + height + 24 > i.y)) return { x, y };
+  const { first, last } = sql.prepare(`SELECT COALESCE((SELECT MIN(seq) FROM board_changes),1) AS first,
+    COALESCE((SELECT MAX(seq) FROM board_changes),0) AS last`).get() as { first: number; last: number };
+  const token = (seq: number, revision: number) => {
+    const signature = createHmac('sha256', cursorKey).update(JSON.stringify([projectId, actor.id, project.role, seq, revision])).digest('base64url');
+    return `${seq}.${revision}.${signature}`;
+  };
+  const cursor = token(last, project.revision);
+  let changed: Set<string> | undefined;
+  if (since && since.length <= 100) {
+    const [seq, revision] = since.split('.', 2).map(Number);
+    if (seq >= first - 1 && seq <= last && revision <= project.revision && since === token(seq, revision)) {
+      const entries = sql.prepare('SELECT DISTINCT item_id FROM board_changes WHERE project_id=? AND seq>? LIMIT 257')
+        .all(projectId, seq) as Array<{ item_id: string }>;
+      if (entries.length <= 256) changed = new Set(entries.map(row => row.item_id));
+    }
   }
-  const right = items.reduce((value, item) => Math.max(value, item.x + item.width), origin.x); return { x: right + 24, y: origin.y };
+  const rows = changed?.size === 0 ? [] : sql.prepare(`
+    SELECT b.*, b.rowid AS placement_order, a.name, a.source_url, a.status, a.error, a.media_hash, a.colors, a.tags,
+      a.status='failed' AND (a.source_url IS NOT NULL OR ((a.uploader_id=@actor OR @lead) AND
+        EXISTS (SELECT 1 FROM upload_queue q WHERE q.asset_id=a.id AND q.error IS NOT NULL))) AS retryable,
+      a.created_at AS uploaded, COALESCE(u.name,g.name,'Thành viên') AS uploader,
+      COALESCE(o.byte_size,d.byte_size,0) AS bytes,
+      COUNT(*) FILTER (WHERE r.kind='heart') AS hearts, COUNT(*) FILTER (WHERE r.kind='vote') AS votes,
+      COUNT(*) FILTER (WHERE r.kind='heart' AND r.actor_id=@actor) AS hearted,
+      COUNT(*) FILTER (WHERE r.kind='vote' AND r.actor_id=@actor) AS voted,
+      EXISTS (SELECT 1 FROM deletion_requests q WHERE q.item_id=b.id AND q.status='pending') AS pending
+    FROM board_items b JOIN assets a ON a.id=b.asset_id AND a.project_id=b.project_id
+    LEFT JOIN users u ON u.id=a.uploader_id LEFT JOIN guest_actors g ON g.id=a.uploader_id
+    LEFT JOIN asset_variants o ON o.asset_id=a.id AND o.variant='original'
+    LEFT JOIN asset_variants d ON d.asset_id=a.id AND d.variant='display'
+    LEFT JOIN reactions r ON r.item_id=b.id
+    WHERE b.project_id=@projectId ${changed ? 'AND b.id IN (SELECT value FROM json_each(@ids))' : ''}
+    GROUP BY b.id ORDER BY b.z_index,b.created_at,b.rowid
+  `).all({ projectId, actor: actor.id, lead: Number(project.role === 'lead'), ids: changed ? JSON.stringify([...changed]) : null }) as Array<Placement & Pick<AssetRow, 'name' | 'source_url' | 'status' | 'error' | 'media_hash' | 'colors' | 'tags'> & {
+    placement_order: number; retryable: number;
+    uploaded: string; uploader: string; bytes: number; hearts: number; votes: number; hearted: number; voted: number; pending: number;
+  }>;
+  const items = rows.map(row => {
+    changed?.delete(row.id);
+    const media = `/api/projects/${projectId}/media/${row.asset_id}?variant=`;
+    const version = row.media_hash && `&v=${encodeURIComponent(row.media_hash)}`;
+    return {
+      id: row.id, assetId: row.asset_id, name: row.name, sourceUrl: row.source_url, status: row.status, error: row.error,
+      x: row.x, y: row.y, width: row.width, height: row.height, zIndex: row.z_index, revision: row.revision,
+      placedAt: row.created_at, order: row.placement_order, canRetry: Boolean(row.retryable) && project.status === 'active',
+      mediaUrl: version ? `${media}display${version}` : null, thumbnailUrl: version ? `${media}thumbnail${version}` : null,
+      colors: JSON.parse(row.colors) as string[], tags: JSON.parse(row.tags) as string[], uploaderName: row.uploader,
+      createdAt: row.uploaded, hearts: row.hearts, votes: row.votes, hearted: Boolean(row.hearted), voted: Boolean(row.voted),
+      pendingDelete: Boolean(row.pending), deletedAt: row.deleted_at, format: version ? 'image' : null, fileSize: row.bytes,
+    };
+  });
+  return { project, items, actor: { ...actor, role: project.role }, cursor, ...(changed && { baseCursor: since, removed: [...changed] }) };
+}
+export function freePlacement(sql: Database.Database, projectId: string, width: number, height: number, origin = { x: 0, y: 0 }, excludeId?: string) {
+  const items = sql.prepare(`SELECT x,y,width,height FROM board_items WHERE project_id=? AND deleted_at IS NULL AND id IS NOT ?
+    AND ((y < ? AND y+height > ?) OR (x < ? AND x+width > ?))`).all(projectId, excludeId ?? null,
+    origin.y + height + placementGap, origin.y - placementGap, origin.x + width + placementGap, origin.x - placementGap) as Array<{ x: number; y: number; width: number; height: number }>;
+  return findPlacement(items, width, height, origin);
 }
 export function recordEvent(sql: Database.Database, projectId: string, actor: Actor, id: string, type: string, payload: unknown) {
   const existing = sql.prepare('SELECT 1 FROM commands WHERE id=?').get(id);
@@ -45,7 +88,7 @@ export function isDuplicate(sql: Database.Database, projectId: string, actor: Ac
 }
 const idsInput = z.object({ ids: z.array(z.string().min(1)).min(1).max(200) });
 export const commandInput = z.object({ commandId: z.string().min(1).max(200), type: z.enum(['move', 'update', 'brief', 'react', 'request-delete', 'approve-delete', 'reject-delete', 'restore', 'purge', 'archive', 'clone', 'checkpoint', 'restore-checkpoint']), expectedRevision: z.number().int().optional(), payload: z.record(z.string(), z.unknown()) });
-export function executeCommand(sql: Database.Database, projectId: string, actor: Actor, input: z.infer<typeof commandInput>) {
+export function executeCommand(sql: Database.Database, projectId: string, actor: Actor, input: z.infer<typeof commandInput>, since?: string) {
   let cloneId: string | undefined;
   sql.transaction(() => {
     const project = projectFor(sql, projectId, actor);
@@ -84,8 +127,25 @@ export function executeCommand(sql: Database.Database, projectId: string, actor:
       const p = z.object({ name: z.string().trim().min(1).max(120) }).parse(input.payload); const id = randomUUID(); sql.prepare('INSERT INTO snapshots(id,project_id,name,created_by,created_at) VALUES(?,?,?,?,?)').run(id, projectId, p.name, actor.id, stamp); for (const row of sql.prepare('SELECT * FROM board_items WHERE project_id=?').all(projectId) as Placement[]) sql.prepare('INSERT INTO snapshot_assets(snapshot_id,item_id,snapshot) VALUES(?,?,?)').run(id, row.id, JSON.stringify(row));
     } else if (kind === 'restore-checkpoint') {
       const p = z.object({ id: z.string() }).parse(input.payload); if (!sql.prepare('SELECT 1 FROM snapshots WHERE id=? AND project_id=?').get(p.id, projectId)) throw new HttpError(404, 'Checkpoint không tồn tại.'); const saved = sql.prepare('SELECT snapshot FROM snapshot_assets WHERE snapshot_id=?').all(p.id) as { snapshot: string }[]; const restored = new Set<string>(); for (const entry of saved) { const row = JSON.parse(entry.snapshot) as Placement; restored.add(row.id); sql.prepare('UPDATE board_items SET x=?,y=?,width=?,height=?,z_index=?,deleted_at=?,revision=revision+1,updated_at=? WHERE id=? AND project_id=?').run(row.x, row.y, row.width, row.height, row.z_index, row.deleted_at, stamp, row.id, projectId); } for (const row of sql.prepare('SELECT * FROM board_items WHERE project_id=? AND deleted_at IS NULL').all(projectId) as Placement[]) if (!restored.has(row.id)) { sql.prepare('INSERT INTO trash_items(id,project_id,item_id,snapshot,created_at) VALUES(?,?,?,?,?)').run(randomUUID(), projectId, row.id, JSON.stringify(row), stamp); sql.prepare('UPDATE board_items SET deleted_at=?,revision=revision+1 WHERE id=?').run(stamp, row.id); }
-    } else if (kind === 'clone') { const p = z.object({ name: z.string().trim().min(1).max(120) }).parse(input.payload); cloneId = randomUUID(); sql.prepare('INSERT INTO projects(id,name,brief,status,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').run(cloneId, p.name, project.brief, 'active', 0, stamp, stamp); sql.prepare('INSERT INTO project_members(project_id,user_id,role,created_at) VALUES(?,?,?,?)').run(cloneId, actor.id, 'lead', stamp); for (const row of sql.prepare('SELECT * FROM board_items WHERE project_id=? AND deleted_at IS NULL').all(projectId) as Placement[]) { const asset = sql.prepare('SELECT * FROM assets WHERE id=?').get(row.asset_id) as AssetRow; const id = randomUUID(); sql.prepare('INSERT INTO assets(id,project_id,media_hash,name,source_url,status,error,uploader_id,width,height,colors,tags,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, cloneId, asset.media_hash, asset.name, asset.source_url, asset.status, asset.error, actor.id, asset.width, asset.height, asset.colors, asset.tags, stamp, stamp); sql.prepare('INSERT INTO asset_variants SELECT ?,?,variant,path,byte_size,width,height,created_at FROM asset_variants WHERE asset_id=?').run(randomUUID(), id, asset.id); sql.prepare('INSERT INTO board_items(id,project_id,asset_id,x,y,width,height,z_index,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), cloneId, id, row.x, row.y, row.width, row.height, row.z_index, stamp, stamp); } }
+    } else if (kind === 'clone') {
+      if (sql.prepare(`SELECT 1 FROM upload_queue q JOIN board_items b ON b.id=q.item_id
+        WHERE q.project_id=? AND b.deleted_at IS NULL LIMIT 1`).get(projectId)) {
+        throw new HttpError(409, 'Hoàn tất các ảnh đang tải lên trước khi nhân bản campaign.');
+      }
+      const p = z.object({ name: z.string().trim().min(1).max(120) }).parse(input.payload);
+      cloneId = randomUUID();
+      sql.prepare('INSERT INTO projects(id,name,brief,status,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').run(cloneId, p.name, project.brief, 'active', 0, stamp, stamp);
+      sql.prepare('INSERT INTO project_members(project_id,user_id,role,created_at) VALUES(?,?,?,?)').run(cloneId, actor.id, 'lead', stamp);
+      for (const row of sql.prepare('SELECT * FROM board_items WHERE project_id=? AND deleted_at IS NULL').all(projectId) as Placement[]) {
+        const asset = sql.prepare('SELECT * FROM assets WHERE id=?').get(row.asset_id) as AssetRow;
+        const id = randomUUID();
+        sql.prepare('INSERT INTO assets(id,project_id,media_hash,name,source_url,status,error,uploader_id,width,height,colors,tags,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id, cloneId, asset.media_hash, asset.name, asset.source_url, asset.status, asset.error, actor.id, asset.width, asset.height, asset.colors, asset.tags, stamp, stamp);
+        const variants = sql.prepare('SELECT variant,path,byte_size,width,height,created_at FROM asset_variants WHERE asset_id=?').all(asset.id) as Array<{ variant: string; path: string; byte_size: number; width: number | null; height: number | null; created_at: string }>;
+        for (const variant of variants) sql.prepare('INSERT INTO asset_variants(id,asset_id,variant,path,byte_size,width,height,created_at) VALUES(?,?,?,?,?,?,?,?)').run(randomUUID(), id, variant.variant, variant.path, variant.byte_size, variant.width, variant.height, variant.created_at);
+        sql.prepare('INSERT INTO board_items(id,project_id,asset_id,x,y,width,height,z_index,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), cloneId, id, row.x, row.y, row.width, row.height, row.z_index, stamp, stamp);
+      }
+    }
     recordEvent(sql, projectId, actor, input.commandId, kind, input.payload);
   })(); publishChange(projectId);
-  return cloneId ? { project: projectFor(sql, cloneId, actor) } : { board: board(sql, projectId, actor) };
+  return cloneId ? { project: projectFor(sql, cloneId, actor) } : { board: board(sql, projectId, actor, since) };
 }

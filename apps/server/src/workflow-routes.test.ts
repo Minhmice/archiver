@@ -210,6 +210,11 @@ test('AI Studio workflow routes: authorization, lifecycle, and preview save', as
     const previewsData = (await listPreviewsRes.json() as { previews: Array<{ id: string }> }).previews;
     assert.equal(previewsData.length, 1);
     assert.equal(previewsData[0].id, previewId);
+    const previewMedia = await get(`/api/projects/${projectId}/previews/${previewId}/media`, designerCookie);
+    assert.equal(previewMedia.status, 200);
+    assert.equal(previewMedia.headers.get('Content-Length'), '8');
+    assert.equal(previewMedia.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await previewMedia.arrayBuffer()), Buffer.from('89504e470d0a1a0a', 'hex'));
 
     // Save preview to moodboard by Designer (place on board)
     const savePreviewRes = await post(`/api/projects/${projectId}/previews/${previewId}/save`, {

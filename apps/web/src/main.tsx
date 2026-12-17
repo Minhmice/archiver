@@ -1,28 +1,30 @@
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource/jetbrains-mono/500.css";
-import { StrictMode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { createRoot } from "react-dom/client";
-import { Crosshair, FileText, Link2, LoaderCircle, PanelRight, Plus, Search, Share2, Upload, UserPlus, X } from "lucide-react";
-import { api, type Actor, type Board, type BoardItem, type IngestMode, type Project } from "./api";
-import { enqueueUpload, listUploads, removeUpload, updateUpload, type PendingUpload } from "./uploadOutbox";
+import { FileText, Link2, PanelRight, Plus, Search, Share2, Upload, UserPlus, X } from "lucide-react";
+import { api, ApiError, type Actor, type Board, type BoardItem, type BoardResponse, type IngestMode, type Project } from "./api";
+import { BoardSynchronizer } from "./boardSync";
+import { enqueueUpload, listUploads, removeUpload, scheduleUpload, updateUpload, type PendingUpload } from "./uploadOutbox";
 import { useRealtime } from "./useRealtime";
-import { cameraToWorld, zoomAt, findFreePlacement } from "./canvas/camera";
+import { cameraToWorld, findFreePlacement } from "./canvas/camera";
+import { Moodboard, storedCamera } from "./canvas/Moodboard";
+import { visibleSelection } from "./canvas/interaction";
 import { RbushSpatialIndex } from "./canvas/spatial";
-import type { Camera, Point } from "./canvas/types";
 import { AuthScreen, Splash, type AuthMode } from "./ui/Auth";
 import { BriefDialog, CreateDialog, InviteDialog, ShareDialog, UrlDialog } from "./ui/Modal";
 import { ToastProvider, useToast } from "./ui/Toasts";
-import { AssetCard } from "./ui/AssetCard";
 import { Inspector } from "./ui/Inspector";
 import { Activity, SidePanel, TrashPanel, MotionPanel, type PanelTab } from "./ui/Panels";
 import { ProjectSwitcher } from "./ui/ProjectSwitcher";
-import { useCameraTween, springSnappy } from "./ui/motion";
+import { springSnappy } from "./ui/motion";
 import { cx } from "./ui/util";
-import { Studio } from "./studio/Studio";
 import "./styles.css";
+
+const Studio = lazy(() => import("./studio/Studio").then(module => ({ default: module.Studio })));
 type Screen = "loading" | "auth" | "app";
-const emptyCamera: Camera = { x: 0, y: 0, zoom: 1 };
+const noItems: BoardItem[] = [];
 const errText = (error: unknown) => error instanceof Error ? error.message : "Something went wrong";
 
 function App() {
@@ -34,10 +36,19 @@ function App() {
   const [authMode, setAuthMode] = useState<AuthMode>("login");
   const [entryToken, setEntryToken] = useState("");
 
-  const loadBoard = useCallback(async (id: string) => {
-    const board = await api.board(id);
-    setActive(board); setActor(board.actor); setScreen("app");
+  const syncRef = useRef<BoardSynchronizer | null>(null);
+  const denied = useCallback(() => {
+    syncRef.current?.clear();
+    setActive(null); setActor(null); setProjects([]); setAuthMode("login"); setScreen("auth");
+    setError("Access expired. Sign in again.");
   }, []);
+  if (!syncRef.current) syncRef.current = new BoardSynchronizer(api.board, next => {
+    setActive(next); setActor(next.actor); setScreen("app");
+  }, cause => {
+    if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) denied();
+  });
+  const sync = syncRef.current;
+  const loadBoard = useCallback((id: string) => sync.select(id), [sync]);
 
   useEffect(() => {
     let alive = true;
@@ -72,16 +83,23 @@ function App() {
   };
   if (screen === "loading") return <Splash />;
   if (screen === "auth") return <AuthScreen mode={authMode} error={error} onSubmit={handleAuth} onMode={setAuthMode} />;
-  return <VaultApp actor={actor!} projects={projects} board={active} onBoard={setActive} onProjects={setProjects} onLoad={loadBoard} />;
+  return <VaultApp key={`${active?.project.id}:${actor?.id}`} actor={active?.actor ?? actor!} projects={projects} board={active} sync={sync} onProjects={setProjects} onLoad={loadBoard} onDenied={denied} />;
 }
 
 type DialogName = "create" | "share" | "invite" | "brief" | "url";
 
-function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { actor: Actor; projects: Project[]; board: Board | null; onBoard: (board: Board | null) => void; onProjects: (projects: Project[]) => void; onLoad: (id: string) => Promise<void> }) {
+function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }: { actor: Actor; projects: Project[]; board: Board | null; sync: BoardSynchronizer; onProjects: (projects: Project[]) => void; onLoad: (id: string) => Promise<void>; onDenied: () => void }) {
   const toast = useToast();
-  const [camera, setCamera] = useState<Camera>(() => { try { return board ? JSON.parse(localStorage.getItem(`archiver-camera:${board.project.id}`) || "null") || emptyCamera : emptyCamera; } catch { return emptyCamera; } });
+  const projectId = board?.project.id;
+  const [initialCamera] = useState(() => storedCamera(projectId));
+  const camera = useRef(initialCamera);
+  const [settings, setSettings] = useState(() => {
+    try { return { inertia: localStorage.getItem('archiver-inertia') !== 'off', blur: localStorage.getItem('archiver-blur') !== 'off' }; }
+    catch { return { inertia: true, blur: true }; }
+  });
+  const [suspended, setSuspended] = useState(false);
   const [viewMode, setViewMode] = useState<"moodboard" | "studio">("moodboard");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selection, setSelected] = useState<string[]>([]);
   const [mode, setMode] = useState<IngestMode>("normal");
   const [query, setQuery] = useState("");
   const [color, setColor] = useState("");
@@ -96,33 +114,48 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
   const sweepSeq = useRef(0);
   const [draggingFiles, setDraggingFiles] = useState(false);
   const dragCounter = useRef(0);
-  const uploadBusy = useRef(new Set<string>());
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ start: Point; initial: Map<string, Point> } | null>(null);
-  const panRef = useRef<{ x: number; y: number; camera: Camera } | null>(null);
-  const marqueeRef = useRef<{ start: Point; current: Point } | null>(null);
-  const { flyTo, cancel: cancelFly } = useCameraTween(camera, setCamera);
+  const uploadScope = useRef(true);
+  const attemptedUploads = useRef(new Set<string>());
+  const localUploadTasks = useRef(new Map<string, Promise<void>>());
+  useEffect(() => { uploadScope.current = true; return () => { uploadScope.current = false; }; }, []);
+  useEffect(() => { attemptedUploads.current.clear(); }, [board?.project.status]);
   const fail = useCallback((cause: unknown) => { toast.show({ tone: "error", message: errText(cause) }); }, [toast]);
-  const items = board?.items || [];
+  const items = board?.items ?? noItems;
   const filtered = useMemo(() => items.filter(item => !item.deletedAt && (!query || `${item.name} ${item.tags.join(" ")}`.toLowerCase().includes(query.toLowerCase())) && (!color || item.colors.includes(color))), [items, query, color]);
-  const selectedItem = selected.length === 1 ? items.find(item => item.id === selected[0]) : null;
-  const index = useMemo(() => new RbushSpatialIndex(filtered), [filtered]);
-  const visibleItems = useMemo(() => index.search({ minX: camera.x - 600, minY: camera.y - 400, maxX: camera.x + 1800 / camera.zoom + 600, maxY: camera.y + 1000 / camera.zoom + 400 }), [index, camera]);
+  const byId = useMemo(() => new Map(filtered.map(item => [item.id, item])), [filtered]);
+  const selected = useMemo(() => visibleSelection(selection, byId), [selection, byId]);
+  useEffect(() => { if (selected !== selection) setSelected(selected); }, [selection, selected]);
+  const selectedItem = selected.length === 1 ? byId.get(selected[0]) : null;
+  const previousIndex = useRef<RbushSpatialIndex<BoardItem> | null>(null);
+  const index = useMemo(() => {
+    const next = previousIndex.current?.withItems(filtered) ?? new RbushSpatialIndex(filtered);
+    previousIndex.current = next;
+    return next;
+  }, [filtered]);
   const canMove = actor.role === "lead" || actor.role === "designer";
   const canAdd = true;
   const canEdit = canMove;
   const canLead = actor.role === "lead";
 
-  const seen = useRef<{ project: string; ids: Set<string> } | null>(null);
-  if (board && seen.current?.project !== board.project.id) seen.current = { project: board.project.id, ids: new Set(items.map(item => item.id)) };
-  const enterIds = seen.current?.ids;
-  useEffect(() => { for (const item of items) seen.current?.ids.add(item.id); }, [items]);
-
-  const refreshRealtime = useCallback(() => { const projectId = board?.project.id; if (projectId) { void onLoad(projectId); void api.activity(projectId).then(result => setActivity(result.events)); } }, [board?.project.id, onLoad]);
-  const realtime = useRealtime(board?.project.id, actor, refreshRealtime);
-  useEffect(() => { if (board) { try { setCamera(JSON.parse(localStorage.getItem(`archiver-camera:${board.project.id}`) || "null") || emptyCamera); } catch { setCamera(emptyCamera); } } }, [board?.project.id]);
-  useEffect(() => { if (board) localStorage.setItem(`archiver-camera:${board.project.id}`, JSON.stringify(camera)); }, [board?.project.id, camera]);
-  useEffect(() => { if (board) api.activity(board.project.id).then(result => setActivity(result.events)).catch(() => undefined); }, [board?.project.id]);
+  const hidden = useRef(false);
+  const refreshRealtime = useCallback(() => {
+    void sync.refresh().then(() => { if (!hidden.current) setSuspended(false); }).catch(cause => { if (!(cause instanceof ApiError && [401, 403, 404].includes(cause.status))) fail(cause); });
+  }, [sync, fail]);
+  const onSuspend = useCallback((value: boolean) => {
+    if (hidden.current === value) return;
+    hidden.current = value;
+    if (value) { attemptedUploads.current.clear(); sync.pause(); setSuspended(true); }
+    else void sync.resume().then(() => { if (!hidden.current) setSuspended(false); }).catch(cause => {
+      if (!(cause instanceof ApiError && [401, 403, 404].includes(cause.status))) fail(cause);
+    });
+  }, [sync, fail]);
+  const realtime = useRealtime(projectId, actor, refreshRealtime, { revision: board?.project.revision, items, onDenied, onSuspend });
+  useEffect(() => {
+    if (!projectId || suspended || tab !== 'activity') return;
+    let active = true;
+    api.activity(projectId).then(result => { if (active) setActivity(result.events); }).catch(fail);
+    return () => { active = false; };
+  }, [projectId, board?.project.revision, tab, suspended, fail]);
   useEffect(() => { const paste = (event: ClipboardEvent) => { const file = [...(event.clipboardData?.files || [])][0]; if (file && board && canAdd && board.project.status === "active") { event.preventDefault(); void upload(file); } }; window.addEventListener("paste", paste); return () => window.removeEventListener("paste", paste); });
   useEffect(() => {
     const onDragEnter = (e: DragEvent) => {
@@ -174,20 +207,65 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
   };
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (suspended || document.querySelector('dialog[open]') || (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)))) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c" && selectedItem) { event.preventDefault(); void copyToFigma(selectedItem); }
-      const typing = event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
-      if (event.key === "1" && !event.metaKey && !event.ctrlKey && !event.altKey && !typing) flyTo(emptyCamera);
       if (event.key === "Escape") setSheetOpen(false);
     };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
   });
 
-  const runUpload = async (entry: PendingUpload) => { if (uploadBusy.current.has(entry.id)) return; uploadBusy.current.add(entry.id); try { const result = await api.upload(entry.projectId, new File([entry.file], entry.name, { type: entry.type }), entry.mode, entry.x, entry.y, entry.commandId); await removeUpload(entry.id); setOutbox(await listUploads()); if (board?.project.id === entry.projectId) onBoard(result.board); } catch (cause) { await updateUpload({ ...entry, error: errText(cause) }); setOutbox(await listUploads()); } finally { uploadBusy.current.delete(entry.id); } };
-  const upload = async (file: File) => { if (!board || board.project.status === "archived" || !canAdd) return; const point = cameraToWorld({ x: 160, y: 120 }, camera); const entry: PendingUpload = { id: crypto.randomUUID(), projectId: board.project.id, file, name: file.name, type: file.type, mode, x: point.x, y: point.y, commandId: crypto.randomUUID(), error: "", createdAt: Date.now() }; try { await enqueueUpload(entry); setOutbox(await listUploads()); await runUpload(entry); } catch (cause) { fail(cause); } };
-  useEffect(() => { for (const entry of outbox.filter(value => !value.error)) void runUpload(entry); }, [outbox.length]);
-
+  const outboxRead = useRef(0);
+  const reloadOutbox = useCallback(async () => {
+    if (!projectId) return;
+    const ticket = ++outboxRead.current;
+    const entries = await listUploads(actor.id, projectId);
+    if (uploadScope.current && ticket === outboxRead.current) setOutbox(entries);
+  }, [actor.id, projectId]);
+  const runUpload = (entry: PendingUpload, retry = false) => {
+    const pending = localUploadTasks.current.get(entry.id);
+    if (pending) return pending;
+    const task = scheduleUpload(entry.id, async () => {
+      if (!uploadScope.current || hidden.current || entry.actorId !== actor.id || entry.projectId !== projectId) return false;
+      const stored = (await listUploads(actor.id, projectId)).find(value => value.id === entry.id);
+      if (!stored || (!retry && stored.error)) return true;
+      if (!uploadScope.current || hidden.current) return false;
+      const current = sync.current();
+      if (!current || !sync.isReady() || current.actor.id !== entry.actorId || current.project.id !== entry.projectId || current.project.status !== "active") return false;
+      let result: { board: BoardResponse };
+      try {
+        result = await api.upload(entry.projectId, new File([stored.file], stored.name, { type: stored.type }), stored.mode, stored.x, stored.y, stored.commandId, current.cursor, stored.actorId);
+      } catch (cause) {
+        await updateUpload({ ...stored, error: errText(cause) });
+        if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) onDenied();
+        return true;
+      }
+      await removeUpload(entry.id);
+      if (uploadScope.current && !hidden.current) sync.accept(result.board, current.cursor);
+      return true;
+    }).then(attempted => { if (!attempted) attemptedUploads.current.delete(entry.id); }).finally(async () => {
+      localUploadTasks.current.delete(entry.id);
+      await reloadOutbox();
+    });
+    localUploadTasks.current.set(entry.id, task);
+    return task;
+  };
   const runUploadRef = useRef(runUpload);
   runUploadRef.current = runUpload;
+  const upload = async (file: File) => {
+    if (!board || board.project.status === "archived" || !canAdd || hidden.current) return;
+    const point = cameraToWorld({ x: 160, y: 120 }, camera.current);
+    const entry: PendingUpload = { id: crypto.randomUUID(), actorId: actor.id, projectId: board.project.id, file, name: file.name, type: file.type, mode, x: point.x, y: point.y, commandId: crypto.randomUUID(), error: "", createdAt: Date.now() };
+    try { await enqueueUpload(entry); await reloadOutbox(); } catch (cause) { fail(cause); }
+  };
+  useEffect(() => { void reloadOutbox().catch(fail); }, [reloadOutbox, fail]);
+  useEffect(() => {
+    if (!suspended && board?.project.status === "active" && sync.isReady()) for (const entry of outbox) {
+      if (entry.error || attemptedUploads.current.has(entry.id)) continue;
+      attemptedUploads.current.add(entry.id);
+      void runUploadRef.current(entry).catch(fail);
+    }
+  }, [outbox, suspended, board?.project.status, fail, sync]);
+
   const outboxToasts = useRef(new Set<string>());
   useEffect(() => {
     const ids = new Set(outbox.map(entry => entry.id));
@@ -196,19 +274,35 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
     for (const entry of outbox) toast.show({
       id: entry.id, tone: entry.error ? "error" : "info", message: `${entry.name}: ${entry.error || "Queued"}`, persist: true,
       actions: [
-        { label: "Retry", onClick: () => void runUploadRef.current(entry) },
-        { label: "Remove", onClick: () => void removeUpload(entry.id).then(() => listUploads()).then(setOutbox) },
+        { label: "Retry", onClick: () => void runUploadRef.current(entry, true).catch(fail) },
+        { label: "Remove", onClick: () => void removeUpload(entry.id).then(reloadOutbox).catch(fail) },
       ],
     });
-  }, [outbox, toast]);
+  }, [outbox, toast, reloadOutbox, fail]);
   useEffect(() => () => { for (const id of outboxToasts.current) toast.dismiss(id); }, [toast]);
 
-  const run = async (type: string, payload: object) => { if (!board || board.project.status === "archived") return; setBusy(true); try { const result = await api.command(board.project.id, type, payload, board.project.revision); if (result.board) { onBoard(result.board); setSelected(selected); } if (result.project) onProjects([...projects.filter(project => project.id !== result.project!.id), result.project]); } catch (cause) { fail(cause); } finally { setBusy(false); } };
-  const addUrl = async (url: string) => { if (!board || !url.trim()) return; const point = findFreePlacement(index, cameraToWorld({ x: 180, y: 140 }, camera), { width: 260, height: 190 }); try { const result = await api.addUrl(board.project.id, url.trim(), mode, point.x, point.y); onBoard(result.board); } catch (cause) { fail(cause); } };
-  const pointerDown = (event: React.PointerEvent, item?: BoardItem) => { if (event.button !== 0) return; const rect = canvasRef.current!.getBoundingClientRect(); const point = cameraToWorld({ x: event.clientX - rect.left, y: event.clientY - rect.top }, camera); if (item) { const ids = event.shiftKey ? (selected.includes(item.id) ? selected.filter(id => id !== item.id) : [...selected, item.id]) : selected.includes(item.id) ? selected : [item.id]; setSelected(ids); dragRef.current = canMove ? { start: point, initial: new Map(ids.map(id => { const found = items.find(value => value.id === id)!; return [id, { x: found.x, y: found.y }]; })) } : null; } else { cancelFly(); setSelected([]); dragRef.current = null; panRef.current = { x: event.clientX, y: event.clientY, camera }; } (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId); };
-  const pointerMove = (event: React.PointerEvent) => { if (panRef.current) { const pan = panRef.current; setCamera({ ...pan.camera, x: pan.camera.x - (event.clientX - pan.x) / pan.camera.zoom, y: pan.camera.y - (event.clientY - pan.y) / pan.camera.zoom }); return; } if (!dragRef.current || !board || !canEdit) return; const rect = canvasRef.current!.getBoundingClientRect(); const point = cameraToWorld({ x: event.clientX - rect.left, y: event.clientY - rect.top }, camera); const dx = point.x - dragRef.current.start.x; const dy = point.y - dragRef.current.start.y; const next = items.map(item => { const start = dragRef.current!.initial.get(item.id); return start ? { ...item, x: start.x + dx, y: start.y + dy } : item; }); onBoard({ ...board, items: next }); };
-  const pointerUp = () => { panRef.current = null; if (!dragRef.current || !board || !canEdit) { dragRef.current = null; return; } const moves = selected.map(id => { const item = items.find(value => value.id === id); return item ? { id, x: item.x, y: item.y, revision: item.revision } : null; }).filter(Boolean); dragRef.current = null; if (moves.length) void run("move", { items: moves }); };
-  const wheel = (event: React.WheelEvent) => { event.preventDefault(); cancelFly(); const rect = canvasRef.current!.getBoundingClientRect(); setCamera(current => zoomAt(current, { x: event.clientX - rect.left, y: event.clientY - rect.top }, event.deltaY > 0 ? 0.9 : 1.1)); };
+  const run = async (type: string, payload: object) => {
+    const current = sync.current();
+    if (!current || !sync.isReady() || current.project.status === "archived" || hidden.current) return;
+    setBusy(true);
+    try {
+      // Reactions belong to one actor; moves already carry per-item revisions.
+      const revision = type === "react" || type === "move" ? undefined : current.project.revision;
+      const result = await api.command(current.project.id, type, payload, revision, current.cursor);
+      if (result.board) sync.accept(result.board, current.cursor);
+      if (result.project) onProjects([...projects.filter(project => project.id !== result.project!.id), result.project]);
+    } catch (cause) {
+      fail(cause);
+      if (cause instanceof ApiError && cause.status === 409) void sync.refresh().catch(fail);
+    } finally { setBusy(false); }
+  };
+  const addUrl = async (url: string) => { const current = sync.current(); if (!current || !sync.isReady() || !url.trim() || hidden.current) return; const point = findFreePlacement(index, cameraToWorld({ x: 180, y: 140 }, camera.current), { width: 260, height: 190 }); try { const result = await api.addUrl(current.project.id, url.trim(), mode, point.x, point.y, current.cursor); sync.accept(result.board, current.cursor); } catch (cause) { fail(cause); } };
+  const retryAsset = async (assetId: string) => {
+    const current = sync.current();
+    if (!current || !sync.isReady() || hidden.current || current.project.status !== "active") return;
+    try { await api.retryAsset(current.project.id, assetId); await sync.refresh(); }
+    catch (cause) { if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) onDenied(); else fail(cause); }
+  };
   const createProject = async (name: string) => { try { const result = await api.createProject(name); onProjects([...projects, result.project]); await onLoad(result.project.id); setDialog(null); } catch (cause) { fail(cause); } };
   const colors = [...new Set(items.flatMap(item => item.colors))].slice(0, 8);
 
@@ -222,7 +316,7 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
     </div>
   );
 
-  const dot = 24 * camera.zoom * (camera.zoom < 0.4 ? 4 : camera.zoom < 0.8 ? 2 : 1);
+  if (suspended) return <div className="empty-workspace" role="status">Checking project access…<button className="btn btn-secondary" onClick={() => location.reload()}>Reconnect</button></div>;
   const trashItems = items.filter(item => item.deletedAt || item.pendingDelete);
   const initial = (name: string) => name.slice(0, 1).toUpperCase();
 
@@ -267,7 +361,9 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
     </header>
     {viewMode === "studio" && actor.role !== "client" ? (
       <main className="workspace studio-workspace">
-        <Studio actor={actor} project={board.project} board={board} onBoard={onBoard} />
+        <Suspense fallback={<span role="status">Opening AI Studio…</span>}>
+          <Studio actor={actor} project={board.project} board={board} onRefresh={() => sync.refresh()} />
+        </Suspense>
       </main>
     ) : (
       <>
@@ -282,19 +378,11 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
           <button className="btn btn-secondary btn-sm" onClick={() => setDialog("brief")}><FileText size={16} strokeWidth={1.75} aria-hidden />Brief</button>
         </div>
         <main className="workspace">
-          <section className="canvas" ref={canvasRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onWheel={wheel} style={{ cursor: dragRef.current || panRef.current ? "grabbing" : "default", backgroundSize: `${dot}px ${dot}px`, backgroundPosition: `${-camera.x * camera.zoom}px ${-camera.y * camera.zoom}px` }}>
-            <div className="canvas-world" style={{ transform: `translate(${-camera.x * camera.zoom}px, ${-camera.y * camera.zoom}px) scale(${camera.zoom})` }}>
-              {visibleItems.map(item => {
-                const full = items.find(value => value.id === item.id);
-                return full ? <AssetCard key={full.id} item={full} selected={selected.includes(full.id)} enter={!enterIds?.has(full.id)} pressed={pressedId === full.id} sweep={sweep?.id === full.id ? sweep.n : 0} onPointerDown={event => { event.stopPropagation(); pointerDown(event, full); }} onDoubleClick={() => { setTab("inspector"); setSheetOpen(true); }} /> : null;
-              })}
-            </div>
-            <div className="canvas-hud">
-              <span className="hud-stat"><span className="num">{filtered.length}</span> assets · {realtime.status}</span>
-              <span className="num hud-zoom">{Math.round(camera.zoom * 100)}%</span>
-              <button className="btn btn-secondary btn-sm" onClick={() => flyTo(emptyCamera)}><Crosshair size={16} strokeWidth={1.75} aria-hidden />Reset view</button>
-            </div>
-            {busy ? <div className="canvas-saving" role="status"><LoaderCircle className="spin" size={16} strokeWidth={1.75} aria-hidden />Saving...</div> : null}
+          <Moodboard projectId={board.project.id} items={filtered} index={index} byId={byId} selected={selected}
+            cameraRef={camera} settings={settings} status={realtime.status} busy={busy} pressedId={pressedId} sweep={sweep}
+            editable={canEdit && board.project.status === 'active'} onDenied={onDenied}
+            onSelect={ids => { setSelected(ids); if (ids.length) setTab('inspector'); }}
+            onMove={moves => run('move', { items: moves })}>
             <AnimatePresence>
               {draggingFiles ? (
                 <motion.div
@@ -312,13 +400,19 @@ function VaultApp({ actor, projects, board, onBoard, onProjects, onLoad }: { act
                 </motion.div>
               ) : null}
             </AnimatePresence>
-          </section>
+          </Moodboard>
           {sheetOpen ? <div className="sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden /> : null}
           <SidePanel tab={tab} onTab={setTab} open={sheetOpen} trashCount={trashItems.length}>
-            {tab === "inspector" ? <Inspector item={selectedItem ?? null} selected={selected} actor={actor} canEdit={canEdit && board.project.status === "active"} colorFilter={color} onColor={setColor} onRun={run} onCopy={async () => { if (selectedItem) await copyToFigma(selectedItem); }} />
+            {tab === "inspector" ? <Inspector item={selectedItem ?? null} selected={selected} actor={actor} canEdit={canEdit && board.project.status === "active"} canRetry={board.project.status === "active"} colorFilter={color} onColor={setColor} onRun={run} onRetry={retryAsset} onCopy={async () => { if (selectedItem) await copyToFigma(selectedItem); }} />
               : tab === "activity" ? <Activity events={activity} />
                 : tab === "trash" ? <TrashPanel items={trashItems} canLead={canLead} onRun={run} />
-                  : <MotionPanel />}
+                  : <MotionPanel settings={settings} onChange={value => {
+                    setSettings(value);
+                    try {
+                      localStorage.setItem('archiver-inertia', value.inertia ? 'on' : 'off');
+                      localStorage.setItem('archiver-blur', value.blur ? 'on' : 'off');
+                    } catch { toast.show({ tone: 'info', message: 'Motion settings apply to this session only.' }); }
+                  }} />}
           </SidePanel>
         </main>
       </>
@@ -337,8 +431,22 @@ async function copyPng(item: BoardItem) {
   const prepare = async () => {
     const response = await fetch(item.mediaUrl!.replace(/variant=display/, 'variant=original'), { credentials: 'include' });
     if (!response.ok) throw new Error('Không tải được ảnh gốc.');
-    const blob = await response.blob(); const image = await createImageBitmap(blob);
-    try { const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height; const context = canvas.getContext('2d'); if (!context) throw new Error('Không tạo được ảnh PNG.'); context.drawImage(image, 0, 0); const { promise, resolve, reject } = Promise.withResolvers<Blob>(); canvas.toBlob(value => value ? resolve(value) : reject(new Error('PNG conversion failed')), 'image/png'); return await promise; } finally { image.close(); }
+    const blob = await response.blob();
+    if (blob.type === 'image/png') return blob;
+    const canvas = document.createElement('canvas');
+    try {
+      const image = await createImageBitmap(blob);
+      try {
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Không tạo được ảnh PNG.');
+        context.drawImage(image, 0, 0);
+      } finally { image.close(); }
+      const { promise, resolve, reject } = Promise.withResolvers<Blob>();
+      canvas.toBlob(value => value ? resolve(value) : reject(new Error('PNG conversion failed')), 'image/png');
+      return await promise;
+    } finally { canvas.width = canvas.height = 0; }
   };
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': prepare() })]);
 }

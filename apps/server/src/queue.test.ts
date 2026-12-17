@@ -20,6 +20,7 @@ import {
   startWorker,
   stopWorker,
   type NineRouterAdapter,
+  type WorkerHandle,
 } from './workflow/worker.js';
 import { ProviderError, type GeneratedImage } from './ai/ninerouter.js';
 import type {
@@ -754,6 +755,100 @@ test('image calls reject unauthorized assets not attached to task', async () => 
     assert.equal(task.status, 'blocked');
     assert.match(task.error ?? '', /not attached/i);
   } finally {
+    env.cleanup();
+  }
+});
+
+test('idle worker backs off and wakes promptly for an enqueue', { timeout: 1000 }, async (t) => {
+  const env = setupTestEnv();
+  let worker: WorkerHandle | undefined;
+  try {
+    seedBaseline(env.sql);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let clockReads = 0;
+    const completed = Promise.withResolvers<void>();
+    const image = await createSamplePng();
+    worker = startWorker({
+      db: env.sql,
+      pollIntervalMs: 10,
+      clock: { now: () => { clockReads++; return new Date(); } },
+      adapter: { generateImage: async () => [makeMockGeneratedImage(image)] },
+      mediaRoot: env.mediaRoot,
+      onJobCompleted: () => completed.resolve(),
+    });
+    for (const elapsed of [10, 20, 40, 80, 10]) {
+      t.mock.timers.tick(elapsed);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    assert.ok(clockReads <= 7, `idle worker polled ${clockReads} times`);
+    enqueueGenerationJob(env.sql, {
+      id: 'job-wake', projectId: 'p1', taskId: 't1', runId: 'r1', nodeId: 'node_img',
+      idempotencyKey: 'idem-wake', payloadHash: 'hash-wake',
+    });
+    await Promise.resolve();
+    t.mock.timers.tick(1);
+    await completed.promise;
+    const job = env.sql.prepare('SELECT status FROM generation_jobs WHERE id = ?').get('job-wake') as JobRow;
+    assert.equal(job.status, 'completed');
+  } finally {
+    await worker?.stop();
+    env.cleanup();
+  }
+});
+
+test('stopped idle worker does not claim newly enqueued jobs', async () => {
+  const env = setupTestEnv();
+  try {
+    seedBaseline(env.sql);
+    const worker = startWorker({ db: env.sql, pollIntervalMs: 10 });
+    await worker.stop();
+    enqueueGenerationJob(env.sql, {
+      id: 'job-after-stop', projectId: 'p1', taskId: 't1', runId: 'r1', nodeId: 'node_img',
+      idempotencyKey: 'idem-after-stop', payloadHash: 'hash-after-stop',
+    });
+    await Promise.resolve();
+    const job = env.sql.prepare('SELECT status FROM generation_jobs WHERE id = ?').get('job-after-stop') as JobRow;
+    assert.equal(job.status, 'pending');
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('stopping waits for active provider before releasing its lease', async () => {
+  const env = setupTestEnv();
+  let worker: WorkerHandle | undefined;
+  const release = Promise.withResolvers<void>();
+  try {
+    seedBaseline(env.sql);
+    const entered = Promise.withResolvers<void>();
+    const image = await createSamplePng();
+    let calls = 0;
+    worker = startWorker({
+      db: env.sql,
+      pollIntervalMs: 10,
+      adapter: { async generateImage() { calls++; entered.resolve(); await release.promise; return [makeMockGeneratedImage(image)]; } },
+      mediaRoot: env.mediaRoot,
+    });
+    enqueueGenerationJob(env.sql, {
+      id: 'job-stop-active', projectId: 'p1', taskId: 't1', runId: 'r1', nodeId: 'node_img',
+      idempotencyKey: 'idem-stop-active', payloadHash: 'hash-stop-active',
+    });
+    await entered.promise;
+    let stopped = false;
+    const stopping = worker.stop().then(() => { stopped = true; });
+    await Promise.resolve();
+    assert.equal(stopped, false);
+    assert.equal(claimNextJob(env.sql, 'other-worker'), null);
+    release.resolve();
+    await stopping;
+    assert.equal(calls, 1);
+    const job = env.sql.prepare('SELECT status FROM generation_jobs WHERE id = ?').get('job-stop-active') as JobRow;
+    assert.equal(job.status, 'completed');
+  } finally {
+    release.resolve();
+    await worker?.stop();
     env.cleanup();
   }
 });

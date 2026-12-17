@@ -47,6 +47,12 @@ Browser extension dùng Manifest V3 và WXT. Extension:
 - Giới hạn 25 MiB mỗi item và 100 MiB cho outbox.
 - Không bypass hotlink protection hoặc tự động giả mạo quyền truy cập website.
 
+### Tải ảnh lên board
+
+- Giới hạn 25 MiB mỗi ảnh và 100 MiB hàng chờ trên trình duyệt cho mỗi tài khoản. Ảnh chờ từ bản cũ không có thông tin tài khoản được giữ nguyên, không tự gửi lại.
+- Sau khi máy chủ nhận ảnh, có thể tiếp tục xem board trong lúc xử lý. Nếu máy chủ khởi động lại, ảnh đã nhận sẽ được xử lý tiếp. Người tải lên hoặc trưởng nhóm có thể thử lại ảnh lỗi khi quyền tải lên còn hiệu lực.
+- Hoàn tất hoặc xử lý các ảnh lỗi trong hàng chờ trước khi nhân bản campaign.
+
 ### Lưu URL
 
 URL được lưu thành source-only card trước. Server xử lý cache ở background:
@@ -67,7 +73,7 @@ Canvas dùng HTML thật thay vì bắt đầu bằng WebGL:
 - Pan bằng pointer/trackpad.
 - Multi-select và multi-drag.
 - `rbush` để culling theo viewport.
-- Placement center-out dạng spiral có kiểm tra va chạm.
+- Ảnh tải lên được đặt ở chỗ trống gần điểm thả theo hàng hoặc cột, có kiểm tra va chạm.
 - Thumbnail/display/original theo mức zoom và thao tác.
 - Vị trí canonical nằm trong SQLite; chế độ sắp xếp dẫn xuất không ghi đè layout thủ công.
 
@@ -226,6 +232,10 @@ PUBLIC_ORIGIN=http://localhost:5173
 REALTIME_ADDRESS=127.0.0.1
 REALTIME_PORT=8788
 REALTIME_PUBLIC_URL=ws://127.0.0.1:8788
+# Tùy chọn: hạ ngân sách xử lý ảnh, không phải giới hạn cứng cho bộ nhớ tiến trình.
+# ARCHIVER_MEMORY_MIB=2048
+# In chỉ số RAM, CPU, I/O, độ trễ event loop và thời gian chờ upload.
+# ARCHIVER_METRICS=1
 DATABASE_PATH=data/archiver.sqlite
 MEDIA_DIR=data/media
 PORT=8787

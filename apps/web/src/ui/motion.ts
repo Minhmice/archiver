@@ -1,6 +1,3 @@
-import { animate, useReducedMotion } from "framer-motion";
-import { useCallback, useEffect, useRef } from "react";
-import type { Camera } from "../canvas/types";
 
 type Bezier = [number, number, number, number];
 
@@ -98,35 +95,3 @@ export const tabIndicatorPillMotion = springSnappy;
 export const buttonMechanicalPressMotion = {
  tap: { scale: 0.96, transition: { duration: 0.08 } },
 };
-export function useCameraTween(camera: Camera, setCamera: (camera: Camera) => void) {
- const reduced = useReducedMotion();
- const current = useRef(camera);
- current.current = camera;
- const running = useRef<{ stop: () => void } | null>(null);
-
- const cancel = useCallback(() => {
-  running.current?.stop();
-  running.current = null;
- }, []);
-
- const flyTo = useCallback((to: Camera) => {
-  cancel();
-  if (reduced) {
-   setCamera(to);
-   return;
-  }
-  const from = current.current;
-  running.current = animate(0, 1, {
-   duration: 0.45,
-   ease: ease.out,
-   onUpdate: t => setCamera({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, zoom: from.zoom + (to.zoom - from.zoom) * t }),
-   onComplete: () => {
-    running.current = null;
-    setCamera(to);
-   },
-  });
- }, [cancel, reduced, setCamera]);
-
- useEffect(() => cancel, [cancel]);
- return { flyTo, cancel };
-}

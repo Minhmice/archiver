@@ -731,10 +731,60 @@ label.field {
   position: relative;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  /* Only the camera may pan; focus restoration must not scroll the grid. */
+  overflow: clip;
   touch-action: none;
   background-color: var(--surface-soft);
+}
+
+.canvas-grid {
+  position: absolute;
+  /* Pan by up to two grid periods (each under 48px) without repainting the dots. */
+  inset: 0 -96px -96px 0;
+  pointer-events: none;
   background-image: radial-gradient(circle, #cdd1d8 1px, transparent 1.4px);
+}
+
+.board-layers {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  isolation: isolate;
+}
+
+.board-announcer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.camera-settings {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.camera-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+}
+
+.camera-settings input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
+.camera-settings small { color: var(--body); }
+
+@media (max-width: 520px) {
+  .canvas .canvas-hud { max-width: calc(100% - 32px); flex-wrap: wrap; }
 }
 
 .canvas-world {

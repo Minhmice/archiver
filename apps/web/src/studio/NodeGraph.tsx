@@ -174,7 +174,10 @@ export function NodeGraph({ graph, definitions, readOnly = false, initialCamera,
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const rect = viewport.getBoundingClientRect();
-      setCamera((current) => zoomAt(current, { x: event.clientX - rect.left, y: event.clientY - rect.top }, Math.exp(-event.deltaY * 0.0015)));
+      setCamera((current) => {
+        const zoom = Math.min(4, Math.max(0.15, current.zoom * Math.exp(-event.deltaY * 0.0015)));
+        return zoomAt(current, { x: event.clientX - rect.left, y: event.clientY - rect.top }, zoom / current.zoom);
+      });
     };
     viewport.addEventListener("wheel", onWheel, { passive: false });
     return () => viewport.removeEventListener("wheel", onWheel);

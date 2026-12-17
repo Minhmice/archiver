@@ -1,13 +1,18 @@
 import { motion } from "framer-motion";
 import { ImageOff, Link2, LoaderCircle } from "lucide-react";
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { BoardItem } from "../api";
-import { microSpring, springSnappy } from "./motion";
+import { springSnappy } from "./motion";
 import { cx } from "./util";
 
-export function AssetPreview({ item, variant = "display" }: { item: BoardItem; variant?: "display" | "thumbnail" }) {
- const src = variant === "display" ? (item.mediaUrl || item.thumbnailUrl) : (item.thumbnailUrl || item.mediaUrl);
- if (src) return <img src={src} alt={item.name} draggable={false} loading="lazy" decoding="async" />;
+type PreviewVariant = "display" | "thumbnail" | 128 | 320;
+
+export function AssetPreview({ item, variant = "display", eager = false }: { item: BoardItem; variant?: PreviewVariant; eager?: boolean }) {
+ let src = variant === "display" ? (item.mediaUrl || item.thumbnailUrl) : (item.thumbnailUrl || item.mediaUrl);
+ if (typeof variant === "number" && item.thumbnailUrl) {
+  src = `${item.thumbnailUrl}${item.thumbnailUrl.includes("?") ? "&" : "?"}size=${variant}`;
+ }
+ if (src) return <img src={src} alt={item.name} draggable={false} loading={eager ? "eager" : "lazy"} decoding="async" />;
  const Icon = item.status === "fetching" ? LoaderCircle : item.status === "failed" ? ImageOff : Link2;
  return (
   <div className="asset-placeholder">
@@ -23,10 +28,10 @@ interface AssetCardProps {
  enter: boolean;
  pressed: boolean;
  sweep: number;
- onPointerDown: (event: React.PointerEvent) => void;
- onDoubleClick: () => void;
+ variant: PreviewVariant;
+ eager: boolean;
 }
-export function AssetCard({ item, selected, enter, pressed, sweep, onPointerDown, onDoubleClick }: AssetCardProps) {
+export const AssetCard = memo(function AssetCard({ item, selected, enter, pressed, sweep, variant, eager }: AssetCardProps) {
  const [entering] = useState(enter);
  return (
   <button
@@ -35,15 +40,14 @@ export function AssetCard({ item, selected, enter, pressed, sweep, onPointerDown
    style={{ left: item.x, top: item.y, width: item.width, height: item.height, zIndex: item.zIndex }}
    aria-pressed={selected}
    aria-label={item.name || "Untitled asset"}
-   onPointerDown={onPointerDown}
-   onDoubleClick={onDoubleClick}
+   data-item-id={item.id}
   >
    <span className="asset-face">
-    <AssetPreview item={item} />
+    <AssetPreview item={item} variant={variant} eager={eager} />
     {item.pendingDelete ? <span className="asset-badge">Pending deletion</span> : null}
    </span>
    {selected ? <motion.span className="asset-ring" aria-hidden initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} transition={springSnappy} /> : null}
    {sweep ? <span key={sweep} className="asset-sweep" aria-hidden /> : null}
   </button>
  );
-}
+});

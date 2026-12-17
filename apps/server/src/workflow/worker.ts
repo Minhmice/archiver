@@ -6,6 +6,7 @@ import {
   heartbeatJob,
   reclaimExpiredJobs,
   recordAssistantEvent,
+  subscribeToGenerationJobs,
   type DatabaseTarget,
   type GenerationJobRecord,
 } from './queue.js';
@@ -695,41 +696,64 @@ export function startWorker(options: WorkerOptions): WorkerHandle {
   reclaimExpiredJobs(sql, clock.now());
 
   let stopped = false;
-  let running = false;
+  let running: Promise<void> | undefined;
+  let wakePending = false;
+  let delay = pollIntervalMs;
   let lastReclaimTime = Date.now();
+  let timer: NodeJS.Timeout | undefined;
+  const maxDelay = Math.max(pollIntervalMs, Math.min(pollIntervalMs * 32, reclaimIntervalMs));
 
-  const intervalTimer = setInterval(async () => {
-    if (stopped || running) return;
-    running = true;
-    try {
-      if (Date.now() - lastReclaimTime >= reclaimIntervalMs) {
-        lastReclaimTime = Date.now();
-        reclaimExpiredJobs(sql, clock.now());
+  const schedule = (ms: number) => {
+    if (stopped) return;
+    clearTimeout(timer);
+    timer = setTimeout(tick, ms);
+  };
+  const wake = () => {
+    if (stopped) return;
+    delay = pollIntervalMs;
+    if (running) wakePending = true;
+    else schedule(0);
+  };
+  const unsubscribe = subscribeToGenerationJobs(sql, wake);
+
+  function tick() {
+    timer = undefined;
+    if (stopped) return;
+    running = Promise.resolve().then(async () => {
+      if (stopped) return;
+      let worked = false;
+      try {
+        if (Date.now() - lastReclaimTime >= reclaimIntervalMs) {
+          lastReclaimTime = Date.now();
+          reclaimExpiredJobs(sql, clock.now());
+        }
+        worked = await runWorkerOnce({ ...options, workerId });
+      } catch {
+        // Worker loop catches top-level errors and continues next tick.
+      } finally {
+        running = undefined;
+        if (!stopped) {
+          if (worked || wakePending) {
+            delay = pollIntervalMs;
+            wakePending = false;
+            schedule(0);
+          } else {
+            delay = Math.min(delay * 2, maxDelay);
+            schedule(delay);
+          }
+        }
       }
-      await runWorkerOnce({ ...options, workerId });
-    } catch {
-      // Worker loop catches top-level errors and continues next tick
-    } finally {
-      running = false;
-    }
-  }, pollIntervalMs);
+    });
+  }
+  schedule(pollIntervalMs);
 
   return {
     workerId,
     async stop() {
       stopped = true;
-      clearInterval(intervalTimer);
-
-      // Release any active leases held by this worker
-      const nowIso = clock.now().toISOString();
-      sql.prepare(`
-        UPDATE generation_jobs
-        SET lease_owner = NULL,
-            lease_expires_at = NULL,
-            status = 'pending',
-            updated_at = ?
-        WHERE lease_owner = ? AND status = 'claimed'
-      `).run(nowIso, workerId);
+      unsubscribe();
+      clearTimeout(timer);
+      await running;
     },
   };
 }

@@ -118,7 +118,7 @@ export function TrashPanel({ items, canLead, onRun }: { items: BoardItem[]; canL
         items.map(item => (
           <div className="trash-item" key={item.id}>
             <div className="trash-thumb">
-              <AssetPreview item={item} variant="thumbnail" />
+              <AssetPreview item={item} variant={128} />
             </div>
             <div className="trash-info">
               <div className="trash-name">
@@ -149,7 +149,10 @@ export function TrashPanel({ items, canLead, onRun }: { items: BoardItem[]; canL
     </div>
   );
 }
-export function MotionPanel() {
+export function MotionPanel({ settings, onChange }: {
+  settings: { inertia: boolean; blur: boolean };
+  onChange: (value: { inertia: boolean; blur: boolean }) => void;
+}) {
   const [selectedPreset, setSelectedPreset] = useState<string>("Snappy");
   const [activeTest, setActiveTest] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -174,6 +177,16 @@ export function MotionPanel() {
         <span className="badge num">{profiles.length} presets</span>
       </div>
 
+      <fieldset className="camera-settings">
+        <legend className="field-label">Canvas</legend>
+        {(["inertia", "blur"] as const).map(key => (
+          <label key={key}>
+            {key === "inertia" ? "Inertia" : "Motion blur"}
+            <input type="checkbox" checked={settings[key]} onChange={event => onChange({ ...settings, [key]: event.target.checked })} />
+          </label>
+        ))}
+        <small>Reduce Motion on your device overrides these settings.</small>
+      </fieldset>
       <div className="motion-presets-row">
         <span className="field-label">Physics Spring</span>
         <div className="palette" role="group">

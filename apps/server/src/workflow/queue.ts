@@ -139,6 +139,22 @@ export function recordAssistantEvent(
   );
 }
 
+const queueListeners = new WeakMap<Database.Database, Set<() => void>>();
+
+export function subscribeToGenerationJobs(target: DatabaseTarget, listener: () => void): () => void {
+  const sql = getSql(target);
+  let listeners = queueListeners.get(sql);
+  if (!listeners) {
+    listeners = new Set();
+    queueListeners.set(sql, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) queueListeners.delete(sql);
+  };
+}
+
 export function enqueueGenerationJob(
   target: DatabaseTarget,
   params: EnqueueJobParams,
@@ -197,6 +213,8 @@ export function enqueueGenerationJob(
       .prepare('SELECT * FROM generation_jobs WHERE id = ?')
       .get(jobId) as RawJobRow;
 
+    // Defer notification until any enclosing synchronous transaction has finished.
+    queueMicrotask(() => queueListeners.get(sql)?.forEach((listener) => listener()));
     return parseJobRow(inserted);
   })();
 }

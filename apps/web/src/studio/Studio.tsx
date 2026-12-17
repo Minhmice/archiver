@@ -9,8 +9,8 @@ export interface StudioProps {
   actor: Actor;
   project: Project;
   board: Board | null;
-  /** Called with the refreshed board after an explicit Save to Moodboard. */
-  onBoard: (board: Board | null) => void;
+  /** Refresh the board after an explicit Save to Moodboard. */
+  onRefresh: () => Promise<void>;
   /** Task owner/Lead asked for a new branch; the node graph owns the actual branch creation. */
   onBranch?: (task: StudioTask) => void;
 }
@@ -20,7 +20,7 @@ const POLLED = ["queued", "running", "reviewing"];
 
 const errText = (cause: unknown) => cause instanceof Error ? cause.message : "Something went wrong.";
 
-export function Studio({ actor, project, board, onBoard, onBranch }: StudioProps) {
+export function Studio({ actor, project, board, onRefresh, onBranch }: StudioProps) {
   const locked = actor.role === "client" || actor.guest;
   const [tasks, setTasks] = useState<StudioTask[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -88,7 +88,7 @@ export function Studio({ actor, project, board, onBoard, onBranch }: StudioProps
       try { await api.savePreview(project.id, id, true); } catch (cause) { failed[id] = errText(cause); }
     }
     if (Object.keys(failed).length < ids.length) {
-      try { onBoard(await api.board(project.id)); await refresh(); } catch (cause) { setError(errText(cause)); }
+      try { await onRefresh(); await refresh(); } catch (cause) { setError(errText(cause)); }
     }
     return failed;
   };
