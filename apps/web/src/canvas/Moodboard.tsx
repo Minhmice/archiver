@@ -27,6 +27,7 @@ interface Props extends BoardInput {
   pressedId: string | null;
   sweep: { id: string; n: number } | null;
   onDenied: () => void;
+  onLayout: () => Promise<void>;
   children: ReactNode;
 }
 
@@ -193,13 +194,21 @@ export function Moodboard(props: Props) {
         </div>}
       </div>
       <span className="board-announcer" aria-live="polite">{selected.length === 1 ? byId.get(selected[0])?.name : `${selected.length} selected`}</span>
-      <div className="canvas-hud">
-        <span className="hud-stat"><span className="num">{items.length}</span> assets · {props.status}</span>
-        <span className="num hud-zoom">{Number((zoom * 100).toPrecision(4))}%</span>
-        <button type="button" className="btn btn-secondary btn-sm" aria-label="Zoom out" onClick={() => air.zoom({ x: size.width / 2, y: size.height / 2 }, 1 / 1.4)}><ZoomOut size={16} aria-hidden /></button>
-        <button type="button" className="btn btn-secondary btn-sm" aria-label="Zoom in" onClick={() => air.zoom({ x: size.width / 2, y: size.height / 2 }, 1.4)}><ZoomIn size={16} aria-hidden /></button>
-        <button className="btn btn-secondary btn-sm" onClick={fit} title="Fit all (0)" aria-label="Fit all"><Maximize size={16} aria-hidden /></button>
-        <button className="btn btn-secondary btn-sm" onClick={() => flyTo(origin)} title="Reset view (1)"><Crosshair size={16} strokeWidth={1.75} aria-hidden />Reset view</button>
+      <div className="canvas-controls">
+        {props.editable && selected.length >= 2 && <div className="canvas-hud canvas-selection-tools" role="group" aria-label="Selection actions">
+          <span><span className="num">{selected.length}</span> selected</span>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={props.busy || selected.length > 200}
+            title={selected.length > 200 ? 'Select up to 200 assets to arrange' : undefined}
+            onClick={() => void props.onLayout()}>Arrange images</button>
+        </div>}
+        <div className="canvas-hud">
+          <span className="hud-stat"><span className="num">{items.length}</span> assets · {props.status}</span>
+          <span className="num hud-zoom">{Number((zoom * 100).toPrecision(4))}%</span>
+          <button type="button" className="btn btn-secondary btn-sm" aria-label="Zoom out" onClick={() => air.zoom({ x: size.width / 2, y: size.height / 2 }, 1 / 1.4)}><ZoomOut size={16} aria-hidden /></button>
+          <button type="button" className="btn btn-secondary btn-sm" aria-label="Zoom in" onClick={() => air.zoom({ x: size.width / 2, y: size.height / 2 }, 1.4)}><ZoomIn size={16} aria-hidden /></button>
+          <button className="btn btn-secondary btn-sm" onClick={fit} title="Fit all (0)" aria-label="Fit all"><Maximize size={16} aria-hidden /></button>
+          <button className="btn btn-secondary btn-sm" onClick={() => flyTo(origin)} title="Reset view (1)"><Crosshair size={16} strokeWidth={1.75} aria-hidden />Reset view</button>
+        </div>
       </div>
       {props.busy && <div className="canvas-saving" role="status"><LoaderCircle className="spin" size={16} aria-hidden />Saving...</div>}
       {props.children}

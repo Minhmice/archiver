@@ -11,6 +11,7 @@ import { useRealtime } from "./useRealtime";
 import { cameraToWorld, findFreePlacement } from "./canvas/camera";
 import { Moodboard, storedCamera } from "./canvas/Moodboard";
 import { visibleSelection } from "./canvas/interaction";
+import { arrangeImages } from "./canvas/layout";
 import { RbushSpatialIndex } from "./canvas/spatial";
 import { AuthScreen, Splash, type AuthMode } from "./ui/Auth";
 import { BriefDialog, CreateDialog, InviteDialog, ShareDialog, UrlDialog } from "./ui/Modal";
@@ -304,6 +305,17 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
     if (!selectedItem) throw new Error("Select an image first.");
     await run("move", { items: [{ id: selectedItem.id, x, y, revision: selectedItem.revision }] }, true);
   };
+  const layoutSelected = async () => {
+    const current = sync.current();
+    if (!current || !canEdit || busy) return;
+    const ids = new Set(selected);
+    const group = current.items.filter(item => ids.has(item.id) && !item.deletedAt);
+    const moves = arrangeImages(group, current.items);
+    if (!moves) { fail(new Error('No room to arrange these images. Move the selection to an open area and try again.')); return; }
+    if (!moves.length) return;
+    try { await run('move', { items: moves }, true); }
+    catch (cause) { fail(cause); }
+  };
   const addUrl = async (url: string) => {
     const current = sync.current();
     if (!current || !sync.isReady() || hidden.current || current.project.status !== "active") throw new Error("Project is read-only or reconnecting.");
@@ -383,7 +395,7 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
             cameraRef={camera} settings={settings} status={realtime.status} busy={busy} pressedId={pressedId} sweep={sweep}
             editable={canEdit && board.project.status === 'active'} onDenied={onDenied}
             onSelect={ids => { setSelected(ids); if (ids.length) setTab('inspector'); }}
-            onMove={moves => run('move', { items: moves })}>
+            onMove={moves => run('move', { items: moves })} onLayout={layoutSelected}>
             <AnimatePresence>
               {draggingFiles ? (
                 <motion.div
