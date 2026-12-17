@@ -54,6 +54,12 @@ export const iconCrossfadeVariants = {
  exit: { opacity: 0, scale: 0.25, filter: "blur(4px)", transition: { duration: 0.12, ease: ease.exit } },
 };
 
+export const iconFadeVariants = {
+ initial: { opacity: 0 },
+ animate: { opacity: 1, transition: { duration: 0.14, ease: ease.out } },
+ exit: { opacity: 0, transition: { duration: 0.1, ease: ease.exit } },
+};
+
 export const staggerListVariants = {
  hidden: { opacity: 0 },
  visible: {

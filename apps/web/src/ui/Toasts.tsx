@@ -53,9 +53,9 @@ export function ToastProvider({ children }: { children: ReactNode }): JSX.Elemen
                 role={toast.tone === "error" ? "alert" : "status"}
                 initial={{ opacity: 0, y: reduceMotion ? 0 : 20, scale: reduceMotion ? 1 : 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: reduceMotion ? 0 : 8, scale: 0.98, transition: { duration: 0.14 } }}
+                exit={reduceMotion ? { opacity: 0, transition: { duration: 0.12 } } : { opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.14 } }}
                 transition={reduceMotion ? { duration: 0.15 } : springSnappy}
-                layout
+                layout={!reduceMotion}
               >
                 <Icon className="toast-icon" size={18} strokeWidth={1.75} aria-hidden="true" />
                 <p className="toast-message">{toast.message}</p>

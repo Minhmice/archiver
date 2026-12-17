@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Crosshair, LoaderCircle, Maximize } from 'lucide-react';
+import { Crosshair, LoaderCircle, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
 import type { BoardItem } from '../api';
 import { AssetCard } from '../ui/AssetCard';
 import { fitCamera, isValidCamera } from './camera';
@@ -147,7 +147,19 @@ export function Moodboard(props: Props) {
         if (e.key === '+' || e.key === '=' || e.key === '-') { e.preventDefault(); air.zoom({ x: size.width / 2, y: size.height / 2 }, e.key === '-' ? 1 / 1.4 : 1.4); return }
         if (!items.length) return;
         if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) {
-          e.preventDefault(); const delta = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+          e.preventDefault();
+          const delta = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+          if (e.shiftKey && selected.length) {
+            if (!props.editable || props.busy || selected.length > 200) return;
+            const dx = e.key === 'ArrowRight' || e.key === 'ArrowLeft' ? delta * 16 : 0;
+            const dy = dx ? 0 : delta * 16;
+            const moves = selected.flatMap(id => {
+              const item = byId.get(id);
+              return item ? [{ id, x: item.x + dx, y: item.y + dy, revision: item.revision }] : [];
+            });
+            if (moves.length) void props.onMove(moves);
+            return;
+          }
           const n = (cursor + delta + items.length) % items.length; setCursor(n); props.onSelect([items[n].id]);
         } else if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault(); const id = (e.target as HTMLElement).closest<HTMLElement>('[data-item-id]')?.dataset.itemId ?? selected[0];
@@ -184,6 +196,8 @@ export function Moodboard(props: Props) {
       <div className="canvas-hud">
         <span className="hud-stat"><span className="num">{items.length}</span> assets · {props.status}</span>
         <span className="num hud-zoom">{Number((zoom * 100).toPrecision(4))}%</span>
+        <button type="button" className="btn btn-secondary btn-sm" aria-label="Zoom out" onClick={() => air.zoom({ x: size.width / 2, y: size.height / 2 }, 1 / 1.4)}><ZoomOut size={16} aria-hidden /></button>
+        <button type="button" className="btn btn-secondary btn-sm" aria-label="Zoom in" onClick={() => air.zoom({ x: size.width / 2, y: size.height / 2 }, 1.4)}><ZoomIn size={16} aria-hidden /></button>
         <button className="btn btn-secondary btn-sm" onClick={fit} title="Fit all (0)" aria-label="Fit all"><Maximize size={16} aria-hidden /></button>
         <button className="btn btn-secondary btn-sm" onClick={() => flyTo(origin)} title="Reset view (1)"><Crosshair size={16} strokeWidth={1.75} aria-hidden />Reset view</button>
       </div>

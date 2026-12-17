@@ -161,7 +161,7 @@ export async function fetchRemote(input: string, redirects = 0): Promise<{ data:
   const hostname = url.hostname.replace(/^\[|\]$/g, ''); const addresses = await lookup(hostname, { all: true }); if (!addresses.length || addresses.some(result => !isPublicAddress(result.address))) throw new HttpError(400, 'Không tải địa chỉ mạng riêng.');
   const selected = addresses[0];
   const { promise, resolve, reject } = Promise.withResolvers<{ data: Buffer; contentType: string; url: string }>();
-  const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { lookup: (_hostname, _options, callback) => { callback(null, selected.address, selected.family); }, headers: { 'User-Agent': 'DesignVault/1.0 (user-initiated reference cache)', 'Accept': 'image/*,text/html;q=0.5' }, timeout: 15000 }, response => {
+  const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { lookup: (_hostname, _options, callback) => { callback(null, selected.address, selected.family); }, headers: { 'User-Agent': 'Archiver/1.0 (user-initiated reference cache)', 'Accept': 'image/*,text/html;q=0.5' }, timeout: 15000 }, response => {
     if (response.statusCode && response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) { response.resume(); void fetchRemote(new URL(response.headers.location, url).toString(), redirects + 1).then(resolve, reject); return; }
     if (response.statusCode !== 200) { response.resume(); reject(new HttpError(400, `Nguồn trả HTTP ${response.statusCode}.`)); return; }
     const chunks: Buffer[] = []; let length = 0;

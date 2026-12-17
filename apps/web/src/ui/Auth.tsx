@@ -12,12 +12,15 @@ type AuthScreenProps = {
   onMode: (mode: "login" | "bootstrap") => void;
 };
 
+const submitLabels: Record<AuthMode, { idle: string; busy: string }> = {
+  login: { idle: "Sign in", busy: "Signing in..." },
+  bootstrap: { idle: "Create workspace", busy: "Creating workspace..." },
+  invite: { idle: "Join team", busy: "Joining team..." },
+  share: { idle: "Continue as guest", busy: "Joining project..." },
+};
+
 export function AuthScreen({ mode, error, onSubmit, onMode }: AuthScreenProps): JSX.Element {
-  const [values, setValues] = useState<Record<string, string>>({
-    email: "trantueminh35@gmail.com",
-    password: "minh2908",
-    name: "Tran Tue Minh",
-  });
+  const [values, setValues] = useState<Record<string, string>>({ email: "", password: "", name: "" });
   const [submitting, setSubmitting] = useState(false);
   const reduceMotion = useReducedMotion();
   const isEntry = mode === "invite" || mode === "share";
@@ -90,7 +93,7 @@ export function AuthScreen({ mode, error, onSubmit, onMode }: AuthScreenProps): 
           {error ? <p className="auth-error" role="alert">{error}</p> : null}
           <button className="btn btn-primary auth-submit" type="submit" disabled={submitting}>
             {submitting ? <LoaderCircle className="spin" size={16} strokeWidth={2} aria-hidden style={{ marginRight: 6 }} /> : null}
-            {submitting ? "Signing in..." : mode === "login" ? "Sign in" : mode === "bootstrap" ? "Create workspace" : mode === "invite" ? "Join team" : "Continue as guest"}
+            {submitting ? submitLabels[mode].busy : submitLabels[mode].idle}
           </button>
           {!isEntry ? (
             <button className="btn btn-ghost auth-switch" type="button" onClick={() => onMode(mode === "login" ? "bootstrap" : "login")}>

@@ -16,11 +16,18 @@
 .copy-field{display:flex;align-items:center;gap:8px;margin:12px 0;min-width:0}
 .copy-field input{min-width:0;flex:1;font-size:12px}
 .copy-field .btn{flex:none}
-.modal-inline-action{display:flex;margin-top:12px}
 .modal hr{height:1px;margin:22px 0;border:0;background:var(--hairline-soft)}
 .fine-print{margin:10px 0;color:var(--muted);font-size:12px}
 .modal-error{margin:12px 0 0;color:var(--down);font-size:13px;line-height:1.5}
+.modal-notice{margin:12px 0 0;color:var(--body);font-size:13px;line-height:1.5}
+.modal-section{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+.modal-section h3{margin:0;font-size:14px;font-weight:600;letter-spacing:-.005em}
+.modal-section p{margin:0}
+.modal-confirm{display:flex;flex-direction:column;gap:6px;width:100%;margin-top:4px;padding:16px;border-radius:var(--r-input);background:color-mix(in srgb,var(--down) 5%,var(--white))}
+.modal-confirm strong{font-size:14px;font-weight:600}
+.modal-confirm p{margin:0 0 8px;color:var(--body);font-size:13px;line-height:1.5}
+.modal-confirm .modal-actions{margin-top:0}
 .modal button:disabled{cursor:wait;opacity:.65}
 @keyframes modal-scrim-in{from{opacity:0}to{opacity:1}}
-@media(max-width:560px){.modal{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.modal-card{max-height:calc(100dvh - 24px);padding:26px 22px;border-radius:20px}.modal-card h2{font-size:23px;margin-bottom:20px}.modal-close{top:15px;right:15px}.modal-actions{flex-wrap:wrap}.modal-actions .btn{flex:1}.copy-field{align-items:stretch;flex-wrap:wrap}.copy-field input{flex-basis:100%}}
-@media(prefers-reduced-motion:reduce){.modal,.modal::backdrop,.modal-card{animation:none!important;transition:none!important}}
+@media(max-width:560px){.modal{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.modal-card{max-height:calc(100dvh - 24px);padding:26px 22px;border-radius:20px}.modal-card h2{font-size:23px;margin-bottom:20px}.modal-close{top:15px;right:15px}.modal-actions{flex-wrap:wrap}.modal-actions .btn{flex:1}.copy-field{align-items:stretch;flex-wrap:wrap}.copy-field input{flex-basis:100%}.modal .field input,.modal .field select,.modal .field textarea,.copy-field input{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.modal[open]{animation-duration:.12s}.modal-card{transition:none!important}}

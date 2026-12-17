@@ -96,7 +96,7 @@ export const canvasFileDropOverlayAnimation: Variants = {
 export const nodeDragElevationAnimation: Variants = {
   dragging: {
     scale: 1.02,
-    boxShadow: "0 20px 40px -10px rgba(10, 11, 13, 0.22), 0 0 0 1px rgba(255, 85, 0, 0.35)",
+    boxShadow: "0 20px 40px -10px rgba(10, 11, 13, 0.22), 0 0 0 1px rgba(0, 82, 255, 0.35)",
     transition: springSnappy,
   },
 };
@@ -138,9 +138,9 @@ export const splashPulseHaloAnimation: Variants = {
   animate: {
     scale: [1, 1.05, 1],
     boxShadow: [
-      "0 0 0 0 rgba(255, 85, 0, 0.4)",
-      "0 0 0 12px rgba(255, 85, 0, 0)",
-      "0 0 0 0 rgba(255, 85, 0, 0.4)",
+      "0 0 0 0 rgba(0, 82, 255, 0.4)",
+      "0 0 0 12px rgba(0, 82, 255, 0)",
+      "0 0 0 0 rgba(0, 82, 255, 0.4)",
     ],
     transition: { duration: 2, repeat: Infinity, ease: "easeInOut" },
   },

@@ -1,9 +1,9 @@
-import { AnimatePresence, motion, type Variants } from "framer-motion";
-import { Inbox, Trash2, Sparkles, Check, Play } from "lucide-react";
-import { useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion, type Variants } from "framer-motion";
+import { Inbox, Play, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { BoardItem } from "../api";
 import { AssetPreview } from "./AssetCard";
-import { dur, ease, microSpring, springSnappy, springBouncy, springGentle, iconCrossfadeVariants } from "./motion";
+import { dur, ease, springBouncy, springGentle, springSnappy } from "./motion";
 import { projectMotionRegistry } from "./animations";
 import { cx } from "./util";
 
@@ -21,6 +21,12 @@ const pageVariants: Variants = {
   exit: (direction: number) => ({ opacity: 0, x: direction * -10, transition: { duration: dur.exit, ease: ease.exit } }),
 };
 
+const pageFadeVariants: Variants = {
+  enter: { opacity: 0 },
+  center: { opacity: 1, transition: { duration: dur.state, ease: ease.out } },
+  exit: { opacity: 0, transition: { duration: dur.exit, ease: ease.exit } },
+};
+
 interface SidePanelProps {
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
@@ -29,6 +35,7 @@ interface SidePanelProps {
   children: React.ReactNode;
 }
 export function SidePanel({ tab, onTab, open, trashCount, children }: SidePanelProps) {
+  const reduced = useReducedMotion();
   const previous = useRef(tab);
   const direction = useRef(1);
   if (previous.current !== tab) {
@@ -37,16 +44,21 @@ export function SidePanel({ tab, onTab, open, trashCount, children }: SidePanelP
     previous.current = tab;
   }
   const move = (event: React.KeyboardEvent) => {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-    event.preventDefault();
     const at = panelTabs.findIndex(value => value.id === tab);
-    const next = panelTabs[(at + (event.key === "ArrowRight" ? 1 : -1) + panelTabs.length) % panelTabs.length];
+    const to = event.key === "ArrowRight" ? (at + 1) % panelTabs.length
+      : event.key === "ArrowLeft" ? (at - 1 + panelTabs.length) % panelTabs.length
+        : event.key === "Home" ? 0
+          : event.key === "End" ? panelTabs.length - 1
+            : -1;
+    if (to < 0) return;
+    event.preventDefault();
+    const next = panelTabs[to];
     onTab(next.id);
     document.getElementById(`panel-tab-${next.id}`)?.focus();
   };
   return (
-    <aside className={cx("side-panel", open && "open")}>
-      <nav className="panel-tabs" role="tablist" aria-label="Workspace details" onKeyDown={move}>
+    <aside className={cx("side-panel", open && "open")} aria-label="Workspace details">
+      <nav className="panel-tabs" role="tablist" aria-label="Panel sections" onKeyDown={move}>
         {panelTabs.map(value => (
           <button
             key={value.id}
@@ -59,7 +71,11 @@ export function SidePanel({ tab, onTab, open, trashCount, children }: SidePanelP
             tabIndex={tab === value.id ? 0 : -1}
             onClick={() => onTab(value.id)}
           >
-            {tab === value.id ? <motion.span layoutId="panel-tab-thumb" className="panel-tab-thumb" transition={springSnappy} /> : null}
+            {tab === value.id
+              ? reduced
+                ? <motion.span className="panel-tab-thumb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: dur.feedback }} />
+                : <motion.span layoutId="panel-tab-thumb" className="panel-tab-thumb" transition={springSnappy} />
+              : null}
             {value.label}
             {value.id === "trash" && trashCount > 0 ? <span className="tab-count num">{trashCount}</span> : null}
           </button>
@@ -67,7 +83,7 @@ export function SidePanel({ tab, onTab, open, trashCount, children }: SidePanelP
       </nav>
       <div className="panel-body" id="panel-body" role="tabpanel" aria-labelledby={`panel-tab-${tab}`}>
         <AnimatePresence mode="wait" initial={false} custom={direction.current}>
-          <motion.div key={tab} className="panel-page" custom={direction.current} variants={pageVariants} initial="enter" animate="center" exit="exit">
+          <motion.div key={tab} className="panel-page" custom={direction.current} variants={reduced ? pageFadeVariants : pageVariants} initial="enter" animate="center" exit="exit">
             {children}
           </motion.div>
         </AnimatePresence>
@@ -81,7 +97,7 @@ export function Activity({ events }: { events: { id: string; actorName: string; 
     <div className="activity">
       <div className="panel-heading">
         <h2>Activity</h2>
-        <span className="badge num">{events.length} events</span>
+        <span className="badge num">{events.length} {events.length === 1 ? "event" : "events"}</span>
       </div>
       {events.length ? (
         events.map(event => (
@@ -108,6 +124,26 @@ export function Activity({ events }: { events: { id: string; actorName: string; 
 }
 
 export function TrashPanel({ items, canLead, onRun }: { items: BoardItem[]; canLead: boolean; onRun: (type: string, payload: object) => Promise<void> }) {
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<{ id: string; message: string } | null>(null);
+  useEffect(() => {
+    if (confirmId && !items.some(item => item.id === confirmId && item.deletedAt)) setConfirmId(null);
+  }, [items, confirmId]);
+  const act = async (id: string, type: string) => {
+    setBusyId(id);
+    setError(null);
+    try {
+      await onRun(type, { ids: [id] });
+    } catch (cause) {
+      setError({ id, message: cause instanceof Error ? cause.message : "That action failed. Try again." });
+    } finally { setBusyId(null); }
+  };
+  const cancelConfirm = (id: string) => {
+    setConfirmId(null);
+    setError(null);
+    setTimeout(() => document.getElementById(`purge-${id}`)?.focus(), 0);
+  };
   return (
     <div className="trash">
       <div className="panel-heading">
@@ -115,28 +151,44 @@ export function TrashPanel({ items, canLead, onRun }: { items: BoardItem[]; canL
         <span className="badge num">{items.length}</span>
       </div>
       {items.length ? (
-        items.map(item => (
-          <div className="trash-item" key={item.id}>
-            <div className="trash-thumb">
-              <AssetPreview item={item} variant={128} />
-            </div>
-            <div className="trash-info">
-              <div className="trash-name">
-                <span>{item.name || "Untitled"}</span>
-                {item.pendingDelete && !item.deletedAt ? <span className="badge warn">Pending</span> : null}
+        items.map(item => {
+          const name = item.name || "Untitled";
+          const busy = busyId === item.id;
+          const confirming = confirmId === item.id && !!item.deletedAt;
+          return (
+            <div className="trash-item" key={item.id}>
+              <div className="trash-thumb">
+                <AssetPreview item={item} variant={128} />
               </div>
-              <div className="trash-actions">
-                {canLead && item.pendingDelete ? (
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => void onRun("approve-delete", { ids: [item.id] })}>Approve</button>
+              <div className="trash-info">
+                <div className="trash-name">
+                  <span>{name}</span>
+                  {item.pendingDelete && !item.deletedAt ? <span className="badge warn">Pending</span> : null}
+                </div>
+                <div className="trash-actions">
+                  {canLead && item.pendingDelete ? (
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={busy} aria-label={`Approve deletion of ${name}`} onClick={() => void act(item.id, "approve-delete")}>Approve</button>
+                  ) : null}
+                  {canLead && item.deletedAt ? <button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-label={`Restore ${name}`} onClick={() => void act(item.id, "restore")}>Restore</button> : null}
+                  {canLead && item.deletedAt && !confirming ? (
+                    <button type="button" id={`purge-${item.id}`} className="btn btn-danger btn-sm" disabled={busy} aria-label={`Purge ${name} permanently`} onClick={() => { setError(null); setConfirmId(item.id); }}>Purge</button>
+                  ) : null}
+                </div>
+                {confirming ? (
+                  <div className="trash-confirm" role="group" aria-labelledby={`purge-title-${item.id}`} onKeyDown={event => { if (event.key === "Escape" && !busy) { event.stopPropagation(); cancelConfirm(item.id); } }}>
+                    <strong id={`purge-title-${item.id}`}>Permanently delete “{name}”?</strong>
+                    <p>This removes the image and its reactions from the project. It cannot be undone.</p>
+                    <div className="trash-actions">
+                      <button type="button" className="btn btn-secondary btn-sm" autoFocus disabled={busy} onClick={() => cancelConfirm(item.id)}>Keep in trash</button>
+                      <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => void act(item.id, "purge")}>{busy ? "Deleting..." : "Delete permanently"}</button>
+                    </div>
+                  </div>
                 ) : null}
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => void onRun("restore", { ids: [item.id] })}>Restore</button>
-                {canLead && item.deletedAt ? (
-                  <button type="button" className="btn btn-danger btn-sm" onClick={() => void onRun("purge", { ids: [item.id] })}>Purge</button>
-                ) : null}
+                {error?.id === item.id ? <p className="error" role="alert">{error.message}</p> : null}
               </div>
             </div>
-          </div>
-        ))
+          );
+        })
       ) : (
         <div className="panel-empty">
           <span className="panel-empty-icon">
@@ -149,31 +201,33 @@ export function TrashPanel({ items, canLead, onRun }: { items: BoardItem[]; canL
     </div>
   );
 }
+
+const presets = ["Snappy", "Bouncy", "Gentle"] as const;
+type Preset = (typeof presets)[number];
+const presetSpring = { Snappy: springSnappy, Bouncy: springBouncy, Gentle: springGentle } as const;
+
 export function MotionPanel({ settings, onChange }: {
   settings: { inertia: boolean; blur: boolean };
   onChange: (value: { inertia: boolean; blur: boolean }) => void;
 }) {
-  const [selectedPreset, setSelectedPreset] = useState<string>("Snappy");
+  const reduced = useReducedMotion();
+  const [selectedPreset, setSelectedPreset] = useState<Preset>("Snappy");
   const [activeTest, setActiveTest] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  const presets = ["Snappy", "Bouncy", "Gentle"];
+  const timer = useRef<number | undefined>(undefined);
   const profiles = Object.entries(projectMotionRegistry);
 
-  const triggerTest = (key: string) => {
-    setActiveTest(key);
-    setTimeout(() => setActiveTest(null), 1200);
-  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const triggerCopy = (key: string) => {
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1500);
+  const triggerTest = (key: string) => {
+    window.clearTimeout(timer.current);
+    setActiveTest(key);
+    timer.current = window.setTimeout(() => setActiveTest(null), 1200);
   };
 
   return (
     <div className="motion-panel">
       <div className="panel-heading">
-        <h2>Motion Library</h2>
+        <h2>Motion library</h2>
         <span className="badge num">{profiles.length} presets</span>
       </div>
 
@@ -187,26 +241,22 @@ export function MotionPanel({ settings, onChange }: {
         ))}
         <small>Reduce Motion on your device overrides these settings.</small>
       </fieldset>
-      <div className="motion-presets-row">
-        <span className="field-label">Physics Spring</span>
-        <div className="palette" role="group">
+
+      <fieldset className="motion-presets-row">
+        <legend className="field-label">Spring preset</legend>
+        <div className="palette">
           {presets.map(name => (
-            <button
-              key={name}
-              type="button"
-              className={cx("btn btn-sm", selectedPreset === name ? "btn-secondary" : "btn-ghost")}
-              onClick={() => setSelectedPreset(name)}
-            >
+            <label key={name} className={cx("btn btn-sm motion-preset", selectedPreset === name ? "btn-secondary" : "btn-ghost")}>
+              <input type="radio" name="motion-preset" className="sr-only" value={name} checked={selectedPreset === name} onChange={() => setSelectedPreset(name)} />
               {name}
-            </button>
+            </label>
           ))}
         </div>
-      </div>
+      </fieldset>
 
       <div className="motion-list">
         {profiles.map(([key, item]) => {
           const isTesting = activeTest === key;
-          const isCopied = copiedKey === key;
           return (
             <div className="motion-item" key={key}>
               <div className="motion-header">
@@ -218,40 +268,23 @@ export function MotionPanel({ settings, onChange }: {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
+                  aria-label={`Preview ${selectedPreset} spring for ${key}`}
                   onClick={() => triggerTest(key)}
                 >
-                  <Play size={13} strokeWidth={2} />
-                  Test
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => triggerCopy(key)}
-                >
-                  <AnimatePresence mode="wait" initial={false}>
-                    {isCopied ? (
-                      <motion.span key="check" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                        <Check size={13} strokeWidth={2} />
-                        Ready
-                      </motion.span>
-                    ) : (
-                      <motion.span key="sparkle" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                        <Sparkles size={13} strokeWidth={2} />
-                        Apply
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
+                  <Play size={13} strokeWidth={2} aria-hidden />
+                  Preview spring
                 </button>
               </div>
               {isTesting ? (
                 <motion.div
                   className="motion-preview-box"
-                  initial={{ scale: 0.9, opacity: 0.5 }}
-                  animate={{ scale: [0.9, 1.05, 1], opacity: 1 }}
-                  transition={selectedPreset === "Bouncy" ? springBouncy : selectedPreset === "Gentle" ? springGentle : springSnappy}
+                  role="status"
+                  initial={reduced ? { opacity: 0.5 } : { scale: 0.9, opacity: 0.5 }}
+                  animate={reduced ? { opacity: 1 } : { scale: [0.9, 1.05, 1], opacity: 1 }}
+                  transition={reduced ? { duration: dur.state } : presetSpring[selectedPreset]}
                 >
-                  <span className="motion-preview-dot" />
-                  <span>Interactive physics running...</span>
+                  <span className="motion-preview-dot" aria-hidden />
+                  <span>{selectedPreset} spring preview for {key}</span>
                 </motion.div>
               ) : null}
             </div>
@@ -261,3 +294,4 @@ export function MotionPanel({ settings, onChange }: {
     </div>
   );
 }
+

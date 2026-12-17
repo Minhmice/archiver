@@ -1,9 +1,9 @@
 import "@fontsource-variable/inter/wght.css";
 import "@fontsource/jetbrains-mono/500.css";
 import { lazy, StrictMode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, MotionConfig } from "framer-motion";
 import { createRoot } from "react-dom/client";
-import { FileText, Link2, PanelRight, Plus, Search, Share2, Upload, UserPlus, X } from "lucide-react";
+import { ChevronDown, FileText, Link2, PanelRight, Plus, Search, Share2, Upload, UserPlus, X } from "lucide-react";
 import { api, ApiError, type Actor, type Board, type BoardItem, type BoardResponse, type IngestMode, type Project } from "./api";
 import { BoardSynchronizer } from "./boardSync";
 import { enqueueUpload, listUploads, removeUpload, scheduleUpload, updateUpload, type PendingUpload } from "./uploadOutbox";
@@ -18,8 +18,6 @@ import { ToastProvider, useToast } from "./ui/Toasts";
 import { Inspector } from "./ui/Inspector";
 import { Activity, SidePanel, TrashPanel, MotionPanel, type PanelTab } from "./ui/Panels";
 import { ProjectSwitcher } from "./ui/ProjectSwitcher";
-import { springSnappy } from "./ui/motion";
-import { cx } from "./ui/util";
 import "./styles.css";
 
 const Studio = lazy(() => import("./studio/Studio").then(module => ({ default: module.Studio })));
@@ -132,10 +130,11 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
     previousIndex.current = next;
     return next;
   }, [filtered]);
-  const canMove = actor.role === "lead" || actor.role === "designer";
-  const canAdd = true;
-  const canEdit = canMove;
-  const canLead = actor.role === "lead";
+  const role = board?.project.role ?? actor.role;
+  const canAdd = board?.project.status === "active";
+  const canEdit = !actor.guest && (role === "lead" || role === "designer");
+  const canLead = !actor.guest && role === "lead";
+  const canUseStudio = !actor.guest && role !== "client";
 
   const hidden = useRef(false);
   const refreshRealtime = useCallback(() => {
@@ -202,7 +201,8 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
       setSweep({ id: item.id, n });
       setTimeout(() => setSweep(current => current?.n === n ? null : current), 800);
       toast.show({ id: "figma-copy", tone: "success", message: "Ready to paste in Figma" });
-    } catch (cause) { fail(cause); }
+      return true;
+    } catch (cause) { fail(cause); return false; }
     finally { setTimeout(() => setPressedId(null), Math.max(0, 160 - (performance.now() - pressStart))); }
   };
   useEffect(() => {
@@ -281,9 +281,12 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
   }, [outbox, toast, reloadOutbox, fail]);
   useEffect(() => () => { for (const id of outboxToasts.current) toast.dismiss(id); }, [toast]);
 
-  const run = async (type: string, payload: object) => {
+  const run = async (type: string, payload: object, propagate = false) => {
     const current = sync.current();
-    if (!current || !sync.isReady() || current.project.status === "archived" || hidden.current) return;
+    if (!current || !sync.isReady() || hidden.current || (current.project.status === "archived" && type !== "archive")) {
+      if (propagate) throw new Error("Project is read-only or reconnecting.");
+      return;
+    }
     setBusy(true);
     try {
       // Reactions belong to one actor; moves already carry per-item revisions.
@@ -292,11 +295,22 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
       if (result.board) sync.accept(result.board, current.cursor);
       if (result.project) onProjects([...projects.filter(project => project.id !== result.project!.id), result.project]);
     } catch (cause) {
-      fail(cause);
       if (cause instanceof ApiError && cause.status === 409) void sync.refresh().catch(fail);
+      if (propagate) throw cause;
+      fail(cause);
     } finally { setBusy(false); }
   };
-  const addUrl = async (url: string) => { const current = sync.current(); if (!current || !sync.isReady() || !url.trim() || hidden.current) return; const point = findFreePlacement(index, cameraToWorld({ x: 180, y: 140 }, camera.current), { width: 260, height: 190 }); try { const result = await api.addUrl(current.project.id, url.trim(), mode, point.x, point.y, current.cursor); sync.accept(result.board, current.cursor); } catch (cause) { fail(cause); } };
+  const moveSelectedTo = async (x: number, y: number) => {
+    if (!selectedItem) throw new Error("Select an image first.");
+    await run("move", { items: [{ id: selectedItem.id, x, y, revision: selectedItem.revision }] }, true);
+  };
+  const addUrl = async (url: string) => {
+    const current = sync.current();
+    if (!current || !sync.isReady() || hidden.current || current.project.status !== "active") throw new Error("Project is read-only or reconnecting.");
+    const point = findFreePlacement(index, cameraToWorld({ x: 180, y: 140 }, camera.current), { width: 260, height: 190 });
+    const result = await api.addUrl(current.project.id, url, mode, point.x, point.y, current.cursor);
+    sync.accept(result.board, current.cursor);
+  };
   const retryAsset = async (assetId: string) => {
     const current = sync.current();
     if (!current || !sync.isReady() || hidden.current || current.project.status !== "active") return;
@@ -305,6 +319,7 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
   };
   const createProject = async (name: string) => { try { const result = await api.createProject(name); onProjects([...projects, result.project]); await onLoad(result.project.id); setDialog(null); } catch (cause) { fail(cause); } };
   const colors = [...new Set(items.flatMap(item => item.colors))].slice(0, 8);
+  const peers = useMemo(() => [...new Map(realtime.users.filter(user => user.id !== actor.id).map(user => [user.id, user])).values()], [realtime.users, actor.id]);
 
   if (!board) return (
     <div className="empty-workspace">
@@ -320,46 +335,28 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
   const trashItems = items.filter(item => item.deletedAt || item.pendingDelete);
   const initial = (name: string) => name.slice(0, 1).toUpperCase();
 
-  return <div className="app-shell">
+  return <MotionConfig reducedMotion="user"><div className="app-shell">
     <header className="topbar">
-      <ProjectSwitcher projects={projects} active={board.project.id} onSelect={id => void onLoad(id).catch(fail)} onCreate={() => setDialog("create")} />
-      <div className="project-title"><strong>{board.project.name}</strong><span className="badge">{board.project.status}</span></div>
-      <div className="view-mode-tabs" role="tablist" aria-label="View mode" style={{ position: "relative" }}>
-        <button
-          role="tab"
-          aria-selected={viewMode === "moodboard"}
-          className={cx("btn btn-sm", viewMode === "moodboard" ? "active" : "btn-ghost")}
-          onClick={() => setViewMode("moodboard")}
-          style={{ position: "relative", zIndex: 1 }}
-        >
-          {viewMode === "moodboard" ? <motion.span layoutId="view-mode-pill" transition={springSnappy} style={{ position: "absolute", inset: 0, borderRadius: "calc(var(--radius-sm) - 2px)", background: "var(--bg-hover)", zIndex: -1 }} /> : null}
-          Moodboard
-        </button>
-        {actor.role !== "client" ? (
-          <button
-            role="tab"
-            aria-selected={viewMode === "studio"}
-            className={cx("btn btn-sm", viewMode === "studio" ? "active" : "btn-ghost")}
-            onClick={() => setViewMode("studio")}
-            style={{ position: "relative", zIndex: 1 }}
-          >
-            {viewMode === "studio" ? <motion.span layoutId="view-mode-pill" transition={springSnappy} style={{ position: "absolute", inset: 0, borderRadius: "calc(var(--radius-sm) - 2px)", background: "var(--bg-hover)", zIndex: -1 }} /> : null}
-            AI Studio
-          </button>
-        ) : null}
-      </div>
+      <div className="brand" aria-label="Archiver"><span className="brand-mark">A</span><span className="brand-name">Archiver</span></div>
+      <ProjectSwitcher projects={projects} active={board.project} onSelect={id => void onLoad(id).catch(fail)} onCreate={() => setDialog("create")} onBrief={() => setDialog("brief")} />
+      <nav className="view-mode-tabs" aria-label="Workspace">
+        <button type="button" className="btn" aria-pressed={viewMode === "moodboard"} onClick={() => setViewMode("moodboard")}>Reference Board</button>
+        {canUseStudio ? <button type="button" className="btn" aria-pressed={viewMode === "studio"} onClick={() => { setSheetOpen(false); setViewMode("studio"); }}>AI Studio</button> : null}
+      </nav>
       <div className="top-actions">
-        {board.project.status === "archived" && canLead ? <button className="btn btn-ghost btn-sm" onClick={() => void run("unarchive", {})}>Unarchive</button> : null}
+        <button className="btn btn-ghost btn-sm project-brief" onClick={() => setDialog("brief")}><FileText size={16} strokeWidth={1.75} aria-hidden />Project brief</button>
+        {board.project.status === "archived" && canLead ? <button className="btn btn-ghost btn-sm" onClick={() => void run("archive", { archived: false })}>Unarchive</button> : null}
         <button className="btn btn-ghost btn-sm" onClick={() => setDialog("share")} disabled={!canLead} aria-label="Share"><Share2 size={16} strokeWidth={1.75} aria-hidden /><span className="btn-label">Share</span></button>
         <button className="btn btn-ghost btn-sm" onClick={() => setDialog("invite")} disabled={!canLead} aria-label="Invite"><UserPlus size={16} strokeWidth={1.75} aria-hidden /><span className="btn-label">Invite</span></button>
         <div className="avatars">
-          {realtime.users.map(user => <span className="avatar peer" key={user.id} title={`${user.name} online`}>{initial(user.name)}</span>)}
+          {peers.slice(0, 2).map(user => <span className="avatar peer" key={user.id} title={`${user.name} online`}>{initial(user.name)}</span>)}
+          {peers.length > 2 ? <span className="avatar peer" title={peers.slice(2).map(user => user.name).join(", ")}>+{peers.length - 2}</span> : null}
           <span className="avatar self" title={actor.name}>{initial(actor.name)}</span>
         </div>
-        <button className="icon-btn panel-toggle" aria-label="Toggle details panel" aria-expanded={sheetOpen} onClick={() => setSheetOpen(open => !open)}><PanelRight size={20} strokeWidth={1.75} aria-hidden /></button>
+        {viewMode === "moodboard" || !canUseStudio ? <button className="icon-btn panel-toggle" aria-label="Toggle details panel" aria-controls="panel-body" aria-expanded={sheetOpen} onClick={() => setSheetOpen(open => !open)}><PanelRight size={20} strokeWidth={1.75} aria-hidden /></button> : null}
       </div>
     </header>
-    {viewMode === "studio" && actor.role !== "client" ? (
+    {viewMode === "studio" && canUseStudio ? (
       <main className="workspace studio-workspace">
         <Suspense fallback={<span role="status">Opening AI Studio…</span>}>
           <Studio actor={actor} project={board.project} board={board} onRefresh={() => sync.refresh()} />
@@ -373,9 +370,13 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
           {color ? <button className="filter-chip" onClick={() => setColor("")} aria-label={`Clear color filter ${color}`}><span className="filter-swatch" style={{ background: color }} /><span className="num">{color}</span><X size={14} strokeWidth={1.75} aria-hidden /></button> : null}
           <div className="select-pill"><select aria-label="Ingest mode" value={mode} onChange={e => setMode(e.target.value as IngestMode)}><option value="normal">Normal ingest</option><option value="optimize">Optimize on ingest</option></select></div>
           <span className="toolbar-gap" />
-          <label className="btn btn-secondary btn-sm file-btn"><Upload size={16} strokeWidth={1.75} aria-hidden />Add files<input type="file" multiple accept="image/*,.pdf" onChange={e => { [...(e.target.files || [])].forEach(upload); e.target.value = ""; }} /></label>
-          <button className="btn btn-secondary btn-sm" onClick={() => setDialog("url")}><Link2 size={16} strokeWidth={1.75} aria-hidden />Add URL</button>
-          <button className="btn btn-secondary btn-sm" onClick={() => setDialog("brief")}><FileText size={16} strokeWidth={1.75} aria-hidden />Brief</button>
+          {canAdd ? <details className="add-references">
+            <summary className="btn btn-primary btn-sm"><Plus size={16} strokeWidth={1.75} aria-hidden />Add references<ChevronDown size={14} strokeWidth={1.75} aria-hidden /></summary>
+            <div className="add-reference-actions">
+              <button className="btn btn-secondary btn-sm" onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); setDialog("url"); }}><Link2 size={16} strokeWidth={1.75} aria-hidden />Add from link</button>
+              <label className="btn btn-primary btn-sm file-btn"><Upload size={16} strokeWidth={1.75} aria-hidden />Upload files<input type="file" multiple accept="image/*,.pdf" onChange={e => { [...(e.target.files || [])].forEach(upload); e.target.value = ""; e.target.closest("details")?.removeAttribute("open"); }} /></label>
+            </div>
+          </details> : null}
         </div>
         <main className="workspace">
           <Moodboard projectId={board.project.id} items={filtered} index={index} byId={byId} selected={selected}
@@ -403,9 +404,9 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
           </Moodboard>
           {sheetOpen ? <div className="sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden /> : null}
           <SidePanel tab={tab} onTab={setTab} open={sheetOpen} trashCount={trashItems.length}>
-            {tab === "inspector" ? <Inspector item={selectedItem ?? null} selected={selected} actor={actor} canEdit={canEdit && board.project.status === "active"} canRetry={board.project.status === "active"} colorFilter={color} onColor={setColor} onRun={run} onRetry={retryAsset} onCopy={async () => { if (selectedItem) await copyToFigma(selectedItem); }} />
+            {tab === "inspector" ? <Inspector item={selectedItem ?? null} selected={selected} actor={actor} canEdit={canEdit && canAdd} canRetry={canAdd} colorFilter={color} onColor={setColor} onRun={run} onMove={moveSelectedTo} onRetry={retryAsset} onCopy={async () => selectedItem ? copyToFigma(selectedItem) : false} />
               : tab === "activity" ? <Activity events={activity} />
-                : tab === "trash" ? <TrashPanel items={trashItems} canLead={canLead} onRun={run} />
+                : tab === "trash" ? <TrashPanel items={trashItems} canLead={canLead && canAdd} onRun={(type, payload) => run(type, payload, true)} />
                   : <MotionPanel settings={settings} onChange={value => {
                     setSettings(value);
                     try {
@@ -422,15 +423,15 @@ function VaultApp({ actor, projects, board, sync, onProjects, onLoad, onDenied }
     {dialog === "invite" ? <InviteDialog projectId={board.project.id} onClose={() => setDialog(null)} /> : null}
     {dialog === "brief" ? <BriefDialog brief={board.project.brief} onClose={() => setDialog(null)} onSave={brief => { void run("brief", { brief }); setDialog(null); }} /> : null}
     {dialog === "url" ? <UrlDialog onClose={() => setDialog(null)} onAdd={addUrl} /> : null}
-  </div>;
+  </div></MotionConfig>;
 }
 
 async function copyPng(item: BoardItem) {
-  if (!item.mediaUrl) throw new Error('Ảnh nguồn chưa được cache.');
-  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('Trình duyệt chưa hỗ trợ copy ảnh. Dùng Chromium qua HTTPS.');
+  if (!item.mediaUrl) throw new Error('Source image is not cached yet.');
+  if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('This browser cannot copy images. Use Chromium over HTTPS.');
   const prepare = async () => {
     const response = await fetch(item.mediaUrl!.replace(/variant=display/, 'variant=original'), { credentials: 'include' });
-    if (!response.ok) throw new Error('Không tải được ảnh gốc.');
+    if (!response.ok) throw new Error('Could not load the original image.');
     const blob = await response.blob();
     if (blob.type === 'image/png') return blob;
     const canvas = document.createElement('canvas');
@@ -440,7 +441,7 @@ async function copyPng(item: BoardItem) {
         canvas.width = image.width;
         canvas.height = image.height;
         const context = canvas.getContext('2d');
-        if (!context) throw new Error('Không tạo được ảnh PNG.');
+        if (!context) throw new Error('Could not create the PNG.');
         context.drawImage(image, 0, 0);
       } finally { image.close(); }
       const { promise, resolve, reject } = Promise.withResolvers<Blob>();

@@ -10,7 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { z } from 'zod';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
 import { migrate } from './db/migrate.js';
-import { authenticate, bootstrapUser, checkPassword, createSession, credential, digest, encodePassword, HttpError, loginInput, personInput, projectFor, requireActor, requireCapability, roleSchema, type Actor, type UserRow, type ProjectRow, DEV_ADMIN_EMAIL, DEV_ADMIN_PASSWORD, ensureDevAdmin } from './auth.js';
+import { authenticate, bootstrapUser, checkPassword, createSession, credential, digest, encodePassword, HttpError, loginInput, personInput, projectFor, requireActor, requireCapability, roleSchema, type Actor, type UserRow, type ProjectRow } from './auth.js';
 import { board, commandInput, executeCommand, freePlacement, isDuplicate, publishChange, recordEvent } from './board.js';
 import { cacheUrl, hydrateAsset, maxBytes, openMedia, saveUrl, type ThumbnailSize } from './ingest.js';
 import { thumbnailBatch, thumbnailRequest } from './thumbnails.js';
@@ -24,10 +24,9 @@ import { createPlan, optionCardSchema } from './assistant/planner.js';
 import type { WorkflowGraph, WorkflowNode, WorkflowEdge, AssetId, TaskId, RunId, WorkflowId, BranchId, NodeId, EdgeId, ProjectId, AssistantPlan, OptionCard, OptionChoice, GraphValidationIssue } from '@archiver/contracts';
 
 type AppEnv = { Variables: { actor: Actor | null } };
-export interface AppOptions { mediaRoot?: string; cacheRemote?: boolean; allowBootstrap?: boolean; startWorkerLoop?: boolean; autoDevLogin?: boolean }
+export interface AppOptions { mediaRoot?: string; cacheRemote?: boolean; allowBootstrap?: boolean; startWorkerLoop?: boolean }
 export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
   const sql = handle.sqlite; migrate(sql);
-  if (options.autoDevLogin) { void ensureDevAdmin(sql); }
   sql.exec("CREATE TABLE IF NOT EXISTS guest_shares(guest_id TEXT PRIMARY KEY,share_id TEXT NOT NULL); CREATE TABLE IF NOT EXISTS invite_projects(invite_id TEXT PRIMARY KEY,project_id TEXT NOT NULL); CREATE TABLE IF NOT EXISTS extension_tokens(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS rate_limits(key TEXT PRIMARY KEY,count INTEGER NOT NULL,reset_at INTEGER NOT NULL);");
   const mediaRoot = resolve(options.mediaRoot ?? process.env.MEDIA_DIR ?? 'data/media'); mkdirSync(mediaRoot, { recursive: true });
   const app = new Hono<AppEnv>();
@@ -85,18 +84,9 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
     await next();
   });
   app.get('/health', c => c.json({ status: 'ok' as const, version: '0.1.0' }));
-  app.get('/api/me', async c => {
-    let actor = c.get('actor');
-    if (!actor && options.autoDevLogin) {
-      const hostname = new URL(c.req.url).hostname;
-      if (['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
-        const devAdmin = await ensureDevAdmin(sql);
-        createSession(sql, c, devAdmin.id);
-        actor = { id: devAdmin.id, name: devAdmin.name, role: devAdmin.role, guest: false };
-      }
-    }
+  app.get('/api/me', c => {
     const count = sql.prepare('SELECT COUNT(*) AS n FROM users').get() as { n: number };
-    return c.json({ actor, needsBootstrap: count.n === 0 });
+    return c.json({ actor: c.get('actor'), needsBootstrap: count.n === 0 });
   });
   app.post('/api/auth/bootstrap', async c => {
     const hostname = new URL(c.req.url).hostname;
@@ -106,11 +96,6 @@ export function createApp(handle: DatabaseHandle, options: AppOptions = {}) {
   app.post('/api/auth/login', async c => {
     const input = loginInput.parse(await c.req.json());
     const email = input.email.toLowerCase();
-    if (email === DEV_ADMIN_EMAIL.toLowerCase() && input.password === DEV_ADMIN_PASSWORD) {
-      const user = await ensureDevAdmin(sql);
-      createSession(sql, c, user.id);
-      return c.json({ actor: { id: user.id, name: user.name, role: user.role, guest: false } });
-    }
     const user = sql.prepare('SELECT * FROM users WHERE email=?').get(email) as UserRow | undefined;
     if (!user || !await checkPassword(input.password, user.password_hash)) throw new HttpError(401, 'Email hoặc mật khẩu không đúng.');
     createSession(sql, c, user.id);

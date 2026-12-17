@@ -164,7 +164,7 @@ export function useRealtime(
             if (!suspended) setUsers(pendingUsers);
           },
         });
-        provider.awareness?.setLocalStateField("user", { id: actor?.id || "", name: actor?.name || "", color: "#e87845" });
+        provider.awareness?.setLocalStateField("user", { id: actor?.id || "", name: actor?.name || "", color: "#0052ff" });
       } catch (error) {
         if (!alive || denied || attempt !== generation) return;
         if (error instanceof ApiError && [401, 403, 404].includes(error.status)) { failAccess(); return; }

@@ -2,34 +2,47 @@ import { createContext, useContext, useEffect, useRef, useState, type FormEvent,
 import { motion, useReducedMotion, AnimatePresence } from "framer-motion";
 import { X, Check, Copy } from "lucide-react";
 import { api, type Role } from "../api";
-import { springSnappy, ease, iconCrossfadeVariants } from "./motion";
+import { springSnappy, ease, iconCrossfadeVariants, iconFadeVariants } from "./motion";
 import "./modal.css";
 
 function CopyInput({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const field = useRef<HTMLInputElement>(null);
+  const reduceMotion = useReducedMotion();
+  const variants = reduceMotion ? iconFadeVariants : iconCrossfadeVariants;
   const copy = async () => {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(value);
+      setState("copied");
+    } catch {
+      field.current?.select();
+      setState("failed");
+    }
+    window.setTimeout(() => setState("idle"), 2000);
   };
   return (
     <div className="copy-field">
-      <input readOnly aria-label={label} value={value} />
+      <input ref={field} readOnly aria-label={label} value={value} onFocus={event => event.currentTarget.select()} />
       <button className="btn btn-secondary btn-sm" type="button" onClick={() => void copy()}>
         <AnimatePresence mode="wait" initial={false}>
-          {copied ? (
-            <motion.span key="check" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          {state === "copied" ? (
+            <motion.span key="check" {...variants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
               <Check size={14} strokeWidth={2} aria-hidden />
               Copied
             </motion.span>
+          ) : state === "failed" ? (
+            <motion.span key="failed" {...variants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              Press Ctrl+C
+            </motion.span>
           ) : (
-            <motion.span key="copy" {...iconCrossfadeVariants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <motion.span key="copy" {...variants} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
               <Copy size={14} strokeWidth={1.75} aria-hidden />
               Copy
             </motion.span>
           )}
         </AnimatePresence>
       </button>
+      <span className="sr-only" role="status">{state === "copied" ? `${label} copied to clipboard` : state === "failed" ? `Copy failed. Press Ctrl+C to copy the selected ${label.toLowerCase()}.` : ""}</span>
     </div>
   );
 }
@@ -103,35 +116,66 @@ export function ShareDialog({ projectId, onClose }: { projectId: string; onClose
 function ShareContent({ projectId }: { projectId: string }): JSX.Element {
   const [link, setLink] = useState("");
   const [error, setError] = useState("");
-  const [revoked, setRevoked] = useState(false);
+  const [notice, setNotice] = useState("");
   const [pairing, setPairing] = useState("");
-  const share = async () => {
-    try {
-      const result = await api.share(projectId);
-      setLink(`${window.location.origin}${window.location.pathname}#share=${result.token}`);
-    } catch (cause) { setError(errText(cause)); }
-  };
-  const revoke = async () => {
-    try { await api.revokeShares(projectId); setLink(""); setRevoked(true); }
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState<"" | "share" | "revoke" | "pairing">("");
+  const guard = async (kind: "share" | "revoke" | "pairing", task: () => Promise<void>) => {
+    setBusy(kind);
+    setError("");
+    setNotice("");
+    try { await task(); }
     catch (cause) { setError(errText(cause)); }
+    finally { setBusy(""); }
   };
-  const createPairing = async () => {
-    try {
-      const response = await fetch("/api/extension/pairing-token", { method: "POST", headers: { "X-Vault-Request": "1" }, credentials: "include" });
-      if (!response.ok) throw new Error("Pairing token failed");
-      const result = await response.json() as { token: string };
-      setPairing(result.token);
-    } catch (cause) { setError(errText(cause)); }
-  };
+  const share = () => guard("share", async () => {
+    const result = await api.share(projectId);
+    setLink(`${window.location.origin}${window.location.pathname}#share=${result.token}`);
+  });
+  const revoke = () => guard("revoke", async () => {
+    await api.revokeShares(projectId);
+    setLink("");
+    setConfirming(false);
+    setNotice("All guest links for this project are revoked. Generate a new link to share again.");
+  });
+  const createPairing = () => guard("pairing", async () => {
+    const response = await fetch("/api/extension/pairing-token", { method: "POST", headers: { "X-Vault-Request": "1" }, credentials: "include" });
+    const body = await response.json().catch(() => null) as { token?: string; error?: string } | null;
+    if (!response.ok || !body?.token) throw new Error(body?.error ?? "Could not create the extension pairing token.");
+    setPairing(body.token);
+  });
   return (
     <>
-      <p className="modal-copy">Anyone with this link can view and add references as a guest.</p>
-      {link ? <CopyInput label="Guest link" value={link} /> : <button className="btn btn-primary" type="button" onClick={() => void share()}>Generate guest link</button>}
-      {link ? <button className="btn btn-danger btn-sm modal-inline-action" type="button" onClick={() => void revoke()}>Revoke guest links</button> : null}
-      {revoked ? <p className="fine-print">Guest links revoked.</p> : null}
+      <section className="modal-section" aria-labelledby="share-guest-title">
+        <h3 id="share-guest-title">Guest link</h3>
+        <p className="modal-copy">Anyone with this link can view and add references as a guest.</p>
+        {link ? <CopyInput label="Guest link" value={link} /> : null}
+        <button className="btn btn-primary" type="button" disabled={busy !== ""} onClick={() => void share()}>{busy === "share" ? "Generating..." : link ? "Generate another link" : "Generate guest link"}</button>
+      </section>
       <hr />
-      <button className="btn btn-secondary btn-sm" type="button" onClick={() => void createPairing()}>Create extension pairing token</button>
-      {pairing ? <CopyInput label="Extension pairing token" value={pairing} /> : null}
+      <section className="modal-section" aria-labelledby="share-revoke-title">
+        <h3 id="share-revoke-title">Revoke access</h3>
+        <p className="modal-copy">Revoking ends every guest link for this project, including links you generated earlier.</p>
+        {confirming ? (
+          <div className="modal-confirm" role="group" aria-labelledby="share-revoke-confirm">
+            <strong id="share-revoke-confirm">Revoke all guest links?</strong>
+            <p>Guests using any existing link lose access right away. This cannot be undone; you would need to generate a new link.</p>
+            <div className="modal-actions">
+              <button className="btn btn-secondary btn-sm" type="button" disabled={busy !== ""} onClick={() => setConfirming(false)}>Keep links</button>
+              <button className="btn btn-danger btn-sm" type="button" disabled={busy !== ""} onClick={() => void revoke()}>{busy === "revoke" ? "Revoking..." : "Revoke all links"}</button>
+            </div>
+          </div>
+        ) : (
+          <button className="btn btn-danger btn-sm" type="button" disabled={busy !== ""} onClick={() => { setError(""); setNotice(""); setConfirming(true); }}>Revoke guest links</button>
+        )}
+        {notice ? <p className="modal-notice" role="status">{notice}</p> : null}
+      </section>
+      <hr />
+      <section className="modal-section" aria-labelledby="share-pairing-title">
+        <h3 id="share-pairing-title">Browser extension</h3>
+        <button className="btn btn-secondary btn-sm" type="button" disabled={busy !== ""} onClick={() => void createPairing()}>{busy === "pairing" ? "Creating..." : "Create extension pairing token"}</button>
+        {pairing ? <CopyInput label="Extension pairing token" value={pairing} /> : null}
+      </section>
       {error ? <p className="modal-error" role="alert">{error}</p> : null}
     </>
   );
@@ -145,17 +189,23 @@ function InviteContent({ projectId }: { projectId: string }): JSX.Element {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("designer");
   const [link, setLink] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const send = async () => {
+    setBusy(true);
+    setError("");
     try {
-      const result = await api.invite(projectId, email, role);
+      const result = await api.invite(projectId, email.trim(), role);
       setLink(`${window.location.origin}${window.location.pathname}#invite=${result.token}`);
-    } catch { setLink("Invite failed. Check address and permissions."); }
+    } catch (cause) { setError(errText(cause)); }
+    finally { setBusy(false); }
   };
   return (
-    <form onSubmit={event => { event.preventDefault(); void send(); }}>
-      <label className="field">Email<input type="email" required value={email} onChange={event => setEmail(event.target.value)} placeholder="teammate@example.com" /></label>
-      <label className="field">Role<select value={role} onChange={event => setRole(event.target.value as Role)}><option value="designer">Designer</option><option value="task-giver">Task giver</option></select></label>
-      <button className="btn btn-primary" type="submit">Create invite link</button>
+    <form onSubmit={event => { event.preventDefault(); if (!busy) void send(); }}>
+      <label className="field">Email<input type="email" required autoComplete="off" value={email} onChange={event => { setEmail(event.target.value); setLink(""); }} placeholder="teammate@example.com" /></label>
+      <label className="field">Role<select value={role} onChange={event => { setRole(event.target.value as Role); setLink(""); }}><option value="designer">Designer</option><option value="task-giver">Task giver</option></select></label>
+      <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Creating invite..." : "Create invite link"}</button>
+      {error ? <p className="modal-error" role="alert">{error}</p> : null}
       {link ? <CopyInput label="Invite link" value={link} /> : null}
     </form>
   );
